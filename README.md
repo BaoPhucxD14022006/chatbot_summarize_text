@@ -5,7 +5,7 @@
 [![LangChain](https://img.shields.io/badge/LangChain-Framework-1C3C3C?style=for-the-badge&logo=chainlink&logoColor=white)](https://python.langchain.com/)
 [![Qdrant](https://img.shields.io/badge/Qdrant-Vector_Database-DC382D?style=for-the-badge)](https://qdrant.tech/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-UI-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![Tests](https://img.shields.io/badge/Unit_Tests-34%2F34_Passing-brightgreen?style=for-the-badge)](tests/)
+[![Tests](https://img.shields.io/badge/Unit_Tests-43%2F43_Passing-brightgreen?style=for-the-badge)](tests/)
 
 Hệ thống **Agentic RAG Chatbot** thông minh hỗ trợ trích xuất, phân tích, tóm tắt tài liệu tự động và hỏi đáp đối chiếu ngữ cảnh chuyên sâu dựa trên kiến trúc **CRAG (Corrective RAG)** kết hợp **Self-RAG (Self-Verification)**. Hệ thống sở hữu cơ chế tự định tuyến ý định, tự sửa truy vấn khi thiếu bằng chứng (**Gate 1**), và thẩm định/hiệu đính câu trả lời đa tiêu chí (**Gate 2**).
 
@@ -112,6 +112,14 @@ chatbot_summarize_text/
 │       ├── reviser.py                  # [7] Hiệu đính có trọng điểm & Safe Fallback
 │       └── orchestrator.py             # Bộ điều phối máy trạng thái (Agent State Machine)
 │
+├── evaluation/                         # Module đánh giá hiệu năng chuẩn RAGBench
+│   ├── __init__.py
+│   ├── dataset_loader.py               # Nạp dữ liệu Parquet đa ngành (12 tập dữ liệu)
+│   ├── metrics.py                      # Đo đạc Faithfulness, Relevance, F1, Citations
+│   ├── evaluator.py                    # Khung đánh giá tự động đa tầng
+│   ├── run_evaluation.py               # CLI runner thực thi benchmark & xuất báo cáo
+│   └── results/                        # Báo cáo Markdown, JSON, CSV sau đánh giá
+│
 ├── static/                             # Tài nguyên giao diện & cấu hình
 │   ├── prompt.yaml                     # Toàn bộ Prompt mẫu cho 7 bước Agent
 │   └── style.css                       # Giao diện ChatGPT Dark Theme hiện đại
@@ -120,7 +128,8 @@ chatbot_summarize_text/
 │   ├── test_agent_pipeline.py          # Kiểm thử State Machine, Gate 1, Gate 2, Anti-bias
 │   ├── test_config.py                  # Kiểm thử nạp biến môi trường & cấu hình Prompt
 │   ├── test_database.py                # Kiểm thử thao tác cơ sở dữ liệu SQLite
-│   └── test_document_processor.py      # Kiểm thử trích xuất & Semantic Chunking
+│   ├── test_document_processor.py      # Kiểm thử trích xuất & Semantic Chunking
+│   └── test_evaluation.py              # Kiểm thử bộ nạp dữ liệu & tính toán metrics
 │
 ├── .env.example                        # Mẫu cấu hình biến môi trường
 ├── .gitignore                          # Cấu hình bỏ qua cache, virtualenv, dữ liệu nhạy cảm
@@ -170,7 +179,26 @@ NVIDIA_API_KEY=nvapi-your-nvidia-api-key-here
 ```bash
 python -m unittest discover -s tests -p "test_*.py"
 ```
-*(Tất cả 34 kiểm thử đều vượt qua 100%).*
+*(Tất cả 43 kiểm thử đều vượt qua 100%).*
+
+### 7. Đánh giá chất lượng RAG với RAGBench (Benchmark Evaluation)
+Hệ thống tích hợp sẵn module đánh giá tự động dựa trên bộ dữ liệu chuẩn công nghiệp **RAGBench** (Galileo) gồm 12 tập dữ liệu chuyên ngành (`covidqa`, `hotpotqa`, `finqa`, `emanual`, v.v.):
+
+```bash
+# 1. Kiểm tra cấu trúc dữ liệu không tốn API (Dry-run):
+python evaluation/run_evaluation.py --dry-run --dataset covidqa
+
+# 2. Đánh giá 5 mẫu thử nghiệm trên tập covidqa:
+python evaluation/run_evaluation.py --dataset covidqa --split test --num_samples 5
+
+# 3. Đánh giá trên tập hotpotqa hoặc finqa:
+python evaluation/run_evaluation.py --dataset hotpotqa --num_samples 10
+```
+
+Báo cáo sau đánh giá được tự động lưu trong thư mục `evaluation/results/`:
+- `*_report.md`: Báo cáo Markdown trực quan đối chiếu với baseline RAGAS & TruLens.
+- `*_results.csv`: Bảng dữ liệu chi tiết từng mẫu cho phân tích Excel/pandas.
+- `*_summary.json`: Dữ liệu JSON tổng hợp phục vụ tích hợp CI/CD.
 
 ---
 

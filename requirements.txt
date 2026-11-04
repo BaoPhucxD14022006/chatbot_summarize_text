@@ -3,6 +3,7 @@ streamlit>=1.35.0
 python-dotenv>=1.0.0
 pyyaml>=6.0.1
 pandas>=2.2.0
+pyarrow>=14.0.0
 
 # Document Processing
 pypdf>=4.2.0

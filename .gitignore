@@ -50,6 +50,4 @@ scratch/
 # Datasets and benchmark files
 *.parquet
 evaluation/ragbench/
-
-# evaluation by ragbench
-evaluation/
+evaluation/results/
