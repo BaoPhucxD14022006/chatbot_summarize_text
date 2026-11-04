@@ -1,21 +1,49 @@
-from langchain_nvidia_ai_endpoints import ChatNVIDIA
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
-from config import Config, Prompt
-from typing import List
-try:
-    from src.vector_service import VectorDatabase
-except ImportError:
-    from vector_service import VectorDatabase
+"""AI Service module for LLM summarization and Agentic RAG Pipeline."""
 
-class NVIDIA_LLM_service:
-    def __init__(self) -> None:
-        if not Config.NVIDIA_API_KEY:
+from typing import Any, Callable, Dict, Iterator, List, Optional
+from langchain_core.documents import Document
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.vectorstores import VectorStoreRetriever
+from langchain_nvidia_ai_endpoints import ChatNVIDIA
+from config import Config, Prompt
+from src.agent.orchestrator import AgentOrchestrator
+from src.agent.schemas import AgentState, AgentStepLog
+from src.document_processor import DocumentProfile
+from src.vector_service import VectorDatabase
+
+
+class NvidiaLLMService:
+    """Service wrapping NVIDIA LLM endpoints for summarization and Agentic RAG QA."""
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model_name: Optional[str] = None,
+        temperature: float = 0.0,
+        vectordb: Optional[VectorDatabase] = None,
+        subagent_models: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Initializes NVIDIA LLM Service with optional multi-model subagents."""
+        self.api_key = api_key or Config.NVIDIA_API_KEY
+        if not self.api_key:
             raise ValueError("LỖI: Chưa tìm thấy NVIDIA_API_KEY trong file .env!")
-        self.api_key = Config.NVIDIA_API_KEY
+
         self.base_url = Config.NVIDIA_BASE_URL
-        self.model_name = Config.NVIDIA_MODEL_NAME
+        self.model_name = model_name or Config.NVIDIA_MODEL_NAME
+        self.temperature = temperature
+        self.subagent_models = subagent_models
+
+        # Initialize LLM & Output Parser
+        self.llm = ChatNVIDIA(
+            model=self.model_name,
+            api_key=self.api_key,
+            base_url=self.base_url,
+            temperature=self.temperature,
+        )
+        self.parser = StrOutputParser()
+
+        # Compile Prompt Templates
         self.summarize_single_prompt = ChatPromptTemplate.from_messages([
             ("system", Prompt.SUMMARIZE_SINGLE_PROMPT)
         ])
@@ -25,51 +53,130 @@ class NVIDIA_LLM_service:
         self.retrieve_prompt = ChatPromptTemplate.from_messages([
             ("system", Prompt.RETRIEVE_PROMPT)
         ])
-        self.vectordb = VectorDatabase()
-        self.retrieve = self.vectordb.vector_store.as_retriever(
-            search_type='similarity_score_threshold',
-            search_kwargs={
-                "k": 5,
-                "score_threshold": 0.2
-            }
+
+        # Pre-build Chains
+        self._single_chunk_chain = (
+            self.summarize_single_prompt | self.llm | self.parser
         )
-        self.llm = ChatNVIDIA(
-            model=self.model_name,
-            api_key=self.api_key,
-            base_url=self.base_url,
-            temperature=0,
+        self._total_summary_chain = (
+            self.summarize_total_prompt | self.llm | self.parser
         )
-        self.parser = StrOutputParser()
+
+        # Vector Database & Retriever (lazy-loaded if not injected)
+        self._vectordb = vectordb
+        self._retriever: Optional[VectorStoreRetriever] = None
+        self._agent: Optional[AgentOrchestrator] = None
+
+    @property
+    def vectordb(self) -> VectorDatabase:
+        """Lazily initializes and returns the VectorDatabase instance."""
+        if self._vectordb is None:
+            self._vectordb = VectorDatabase(api_key=self.api_key)
+        return self._vectordb
+
+    @property
+    def retrieve(self) -> VectorStoreRetriever:
+        """Provides access to the configured vector retriever."""
+        if self._retriever is None:
+            self._retriever = self.vectordb.as_retriever(
+                k=Config.RETRIEVER_K,
+                score_threshold=Config.RETRIEVER_SCORE_THRESHOLD,
+            )
+        return self._retriever
+
+    @property
+    def agent(self) -> AgentOrchestrator:
+        """Lazily initializes the AgentOrchestrator instance."""
+        if self._agent is None:
+            self._agent = AgentOrchestrator(
+                api_key=self.api_key,
+                model_name=self.model_name,
+                vector_db=self.vectordb,
+                subagent_models=self.subagent_models,
+            )
+        return self._agent
+
+    def ask_agent(
+        self,
+        user_query: str,
+        chat_history: Optional[List[Dict[str, str]]] = None,
+        doc_profile: Optional[DocumentProfile] = None,
+        on_step: Optional[Callable[[AgentStepLog], None]] = None,
+    ) -> AgentState:
+        """Executes the full Agentic RAG Pipeline (Steps 1 to 7)."""
+        return self.agent.run(
+            user_query=user_query,
+            chat_history=chat_history,
+            doc_profile=doc_profile,
+            on_step=on_step,
+        )
 
     def summarize_single_chunk(self, chunk_text: str) -> str:
-        chain = self.summarize_single_prompt | self.llm | self.parser
-        response = chain.invoke({
-                "chunk_text": chunk_text
-        })
-        return response
-    
-    def summarize_total_chunks(self, chunks_list_text: List[str]) -> str:
-        if len(chunks_list_text) == 1:
-            return self.summarize_single_chunk(chunks_list_text[0])
-        final_text = ""
-        for i, chunk_text in enumerate(chunks_list_text):
-            print(f"Đang tóm tắt đoạn {i+1}/{len(chunks_list_text)}...")
-            final_text += self.summarize_single_chunk(chunk_text) + "\n"
-        chain = self.summarize_total_prompt | self.llm | self.parser
-        final_response = chain.invoke({
-            "final_text": final_text
-        })
-        return final_response
+        """Summarizes a single section of text."""
+        cleaned_text = chunk_text.strip()
+        if not cleaned_text:
+            return ""
+        return self._single_chunk_chain.invoke({"chunk_text": cleaned_text})
 
-    def retrieve_response(self, question):
-        chain = (
-            {
-                "Context": self.retrieve,
-                "Question": RunnablePassthrough()
-            } 
-            | self.retrieve_prompt 
-            | self.llm 
-            | self.parser
+    def summarize_total_chunks(
+        self,
+        chunks_list_text: List[str],
+        on_progress: Optional[Callable[[int, int], None]] = None,
+    ) -> str:
+        """Summarizes multiple chunks and creates a consolidated summary."""
+        valid_chunks = [c for c in chunks_list_text if c and c.strip()]
+        if not valid_chunks:
+            return ""
+
+        if len(valid_chunks) == 1:
+            return self.summarize_single_chunk(valid_chunks[0])
+
+        total = len(valid_chunks)
+        summaries: List[str] = []
+
+        for index, chunk_text in enumerate(valid_chunks, start=1):
+            if on_progress:
+                on_progress(index, total)
+            else:
+                print(f"Đang tóm tắt đoạn {index}/{total}...")
+
+            chunk_summary = self.summarize_single_chunk(chunk_text)
+            if chunk_summary:
+                summaries.append(chunk_summary)
+
+        consolidated_input = "\n\n".join(summaries)
+        return self._total_summary_chain.invoke({"final_text": consolidated_input})
+
+    def retrieve_with_sources(self, question: str) -> Dict[str, Any]:
+        """Legacy direct RAG retrieval with source list."""
+        docs: List[Document] = self.retrieve.invoke(question)
+        context_text = "\n\n---\n\n".join(
+            [doc.page_content for doc in docs]
+        ) if docs else "Không tìm thấy dữ liệu liên quan trong tài liệu."
+
+        prompt_val = self.retrieve_prompt.invoke(
+            {"context": context_text, "question": question}
         )
-        response = chain.invoke(question)
-        return response
+        response_msg = self.llm.invoke(prompt_val)
+        answer = self.parser.invoke(response_msg)
+
+        return {
+            "answer": answer,
+            "sources": docs,
+            "context": context_text,
+        }
+
+    def retrieve_response(self, question: str) -> str:
+        """Retrieves relevant context and answers a question (RAG)."""
+        result = self.retrieve_with_sources(question)
+        return result["answer"]
+
+    def stream_chat(self, prompt: str) -> Iterator[str]:
+        """Streams generic chat response."""
+        for chunk in self.llm.stream(prompt):
+            if chunk.content:
+                yield str(chunk.content)
+
+
+# Alias for backward compatibility
+NVIDIA_LLM_service = NvidiaLLMService

@@ -1,0 +1,241 @@
+/* ==========================================================================
+   ChatGPT-like Dark Theme Styles for Document Summarizer & RAG Chatbot
+   ========================================================================== */
+
+/* Google Fonts */
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root {
+  --bg-primary: #212121;
+  --bg-secondary: #171717;
+  --bg-tertiary: #2f2f2f;
+  --bg-hover: #383838;
+  --text-primary: #ececec;
+  --text-secondary: #b4b4b4;
+  --text-muted: #8e8e8e;
+  --accent-green: #10a37f;
+  --accent-green-hover: #1a7f64;
+  --accent-blue: #3b82f6;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-focus: rgba(16, 163, 127, 0.5);
+  --card-radius: 14px;
+}
+
+/* Global Container */
+html, body, [data-testid="stAppViewContainer"] {
+  background-color: var(--bg-primary) !important;
+  color: var(--text-primary) !important;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+}
+
+/* Hide Streamlit Default Elements */
+#MainMenu {visibility: hidden;}
+footer {visibility: hidden;}
+header[data-testid="stHeader"] {
+  background-color: transparent !important;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #3c3c3c;
+  border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #555555;
+}
+
+/* Sidebar Styling */
+[data-testid="stSidebar"] {
+  background-color: var(--bg-secondary) !important;
+  border-right: 1px solid var(--border-subtle) !important;
+}
+[data-testid="stSidebar"] .stMarkdown h1,
+[data-testid="stSidebar"] .stMarkdown h2,
+[data-testid="stSidebar"] .stMarkdown h3 {
+  color: var(--text-primary) !important;
+  font-weight: 600 !important;
+}
+
+/* New Chat Button */
+.stButton > button {
+  border-radius: 10px !important;
+  font-weight: 500 !important;
+  transition: all 0.2s ease !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+.new-chat-btn button {
+  background: transparent !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  color: #fff !important;
+  width: 100% !important;
+  padding: 10px 14px !important;
+  border-radius: 10px !important;
+  text-align: left !important;
+}
+.new-chat-btn button:hover {
+  background-color: var(--bg-tertiary) !important;
+  border-color: rgba(255, 255, 255, 0.3) !important;
+}
+
+/* Hero Section (Empty Chat) */
+.hero-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  margin-top: 5vh;
+  margin-bottom: 4vh;
+}
+.hero-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #10a37f 0%, #1a7f64 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+  box-shadow: 0 8px 24px rgba(16, 163, 127, 0.25);
+  margin-bottom: 20px;
+}
+.hero-title {
+  font-size: 28px;
+  font-weight: 600;
+  color: #ffffff;
+  margin-bottom: 8px;
+  letter-spacing: -0.5px;
+}
+.hero-subtitle {
+  font-size: 15px;
+  color: var(--text-secondary);
+  max-width: 520px;
+  line-height: 1.5;
+}
+
+/* Suggestion Grid */
+.suggestion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  max-width: 760px;
+  margin: 0 auto 30px auto;
+}
+.suggestion-card {
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  padding: 14px 16px;
+  text-align: left;
+  transition: all 0.2s ease;
+  cursor: pointer;
+}
+.suggestion-card:hover {
+  background-color: var(--bg-hover);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: translateY(-2px);
+}
+.suggestion-card-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: #fff;
+  margin-bottom: 4px;
+}
+.suggestion-card-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Chat Messages */
+[data-testid="stChatMessage"] {
+  background-color: transparent !important;
+  border-radius: 14px !important;
+  padding: 16px !important;
+  margin-bottom: 12px !important;
+}
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) {
+  background-color: var(--bg-tertiary) !important;
+  border: 1px solid var(--border-subtle) !important;
+  margin-left: 10% !important;
+}
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"]) {
+  background-color: rgba(255, 255, 255, 0.02) !important;
+  border: 1px solid rgba(255, 255, 255, 0.05) !important;
+  margin-right: 5% !important;
+}
+
+/* Chat Input Bar */
+[data-testid="stChatInput"] {
+  background-color: var(--bg-primary) !important;
+  border-top: 1px solid var(--border-subtle) !important;
+  padding-top: 12px !important;
+}
+[data-testid="stChatInput"] textarea {
+  background-color: var(--bg-tertiary) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  border-radius: 24px !important;
+  padding: 14px 20px !important;
+  font-size: 15px !important;
+}
+[data-testid="stChatInput"] textarea:focus {
+  border-color: var(--accent-green) !important;
+  box-shadow: 0 0 0 2px var(--border-focus) !important;
+}
+
+/* Document Badge */
+.doc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 16px;
+}
+.doc-badge-active {
+  background-color: rgba(16, 163, 127, 0.15);
+  color: #10a37f;
+  border: 1px solid rgba(16, 163, 127, 0.3);
+}
+.doc-badge-inactive {
+  background-color: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Summary Card */
+.summary-container {
+  background: linear-gradient(180deg, rgba(16, 163, 127, 0.08) 0%, rgba(33, 33, 33, 0.4) 100%);
+  border: 1px solid rgba(16, 163, 127, 0.3);
+  border-radius: var(--card-radius);
+  padding: 20px;
+  margin: 16px 0;
+}
+.summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+}
+.summary-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #fff;
+}
+
+/* Code block font */
+code {
+  font-family: 'JetBrains Mono', monospace !important;
+}
+

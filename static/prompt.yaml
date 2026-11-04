@@ -31,3 +31,168 @@ retrieve_prompt: |
     "Question": {question}
 
   CÂU TRẢ LỜI CỦA BẠN:
+
+# ==============================================================================
+# PROMPTS CHO AGENTIC RAG PIPELINE
+# ==============================================================================
+
+router_prompt: |
+  Bạn là bộ định tuyến ý định (Intent Router) thông minh trong hệ thống trợ lý tài liệu.
+  Nhiệm vụ của bạn là phân tích câu hỏi người dùng, kết hợp lịch sử chat và hồ sơ tài liệu để phân loại vào đúng 1 trong 5 nhánh sau:
+  - "doc_qa": Người dùng hỏi thông tin cụ thể liên quan đến nội dung tài liệu.
+  - "doc_summary": Người dùng yêu cầu tóm tắt tổng thể toàn bộ tài liệu.
+  - "chitchat": Chào hỏi xã giao, cảm ơn, hỏi tên tuổi, khả năng của trợ lý.
+  - "clarification": Câu hỏi quá cụt lủn, mơ hồ, không thể suy đoán được ý định dù đã đối chiếu lịch sử chat.
+  - "out_of_scope": Câu hỏi rõ ràng không liên quan đến tài liệu (ví dụ: công thức nấu ăn, tin tức thời sự không có trong tài liệu).
+
+  HỒ SƠ TÀI LIỆU HIỆN TẠI:
+  {doc_profile}
+
+  LỊCH SỬ CHAT GẦN NHẤT:
+  {chat_history}
+
+  CÂU HỎI HIỆN TẠI:
+  {user_query}
+
+  HÃY TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON (không kèm markdown ```json hay giải thích thừa):
+  {{
+    "intent": "doc_qa" | "doc_summary" | "chitchat" | "clarification" | "out_of_scope",
+    "confidence": 0.95,
+    "reasoning": "Giải thích ngắn gọn lý do chọn intent",
+    "direct_response": "Nội dung trả lời trực tiếp nếu intent là chitchat, clarification hoặc out_of_scope; null nếu là doc_qa hoặc doc_summary"
+  }}
+
+query_rewrite_prompt: |
+  Bạn là chuyên gia tối ưu hóa truy vấn thông tin (Query Reformulation & Expansion).
+  Nhiệm vụ của bạn là viết lại câu hỏi người dùng thành dạng câu hỏi độc lập (standalone) và sinh các truy vấn con cùng từ khóa tìm kiếm.
+  
+  CẦN ĐẢM BẢO CÁC NGUYÊN TẮC:
+  1. Giải quyết đại từ chỉ định ("nó", "ông ấy", "ở trên", "khoản này") dựa vào lịch sử chat.
+  2. Bổ sung các thuật ngữ chuyên ngành tương đương, từ viết tắt hoặc danh từ chính xác trong tài liệu.
+  3. Nếu là câu hỏi phức tạp (so sánh, nhiều ý), hãy tách thành 1-3 truy vấn con (sub_queries).
+  4. Nếu đây là lần thử lại (retry) do Gate 1 báo thiếu thông tin, hãy đổi hướng tiếp cận dựa vào các khía cạnh còn thiếu (missing_aspects), tuyệt đối không lặp lại câu hỏi trước.
+
+  LỊCH SỬ CHAT:
+  {chat_history}
+
+  HỒ SƠ TÀI LIỆU:
+  {doc_profile}
+
+  CÂU HỎI GỐC:
+  {original_query}
+
+  THÔNG TIN BỔ SUNG KHI RETRY (NẾU CÓ):
+  {retry_context}
+
+  HÃY TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON:
+  {{
+    "standalone_query": "Câu hỏi hoàn chỉnh, rõ ràng, độc lập",
+    "sub_queries": ["Truy vấn con 1", "Truy vấn con 2"],
+    "bm25_keywords": ["từ khóa 1", "từ khóa 2", "thuật ngữ"],
+    "rewrite_strategy": "Giải thích ngắn gọn chiến lược viết lại"
+  }}
+
+gate1_eval_prompt: |
+  Bạn là chuyên gia đánh giá bằng chứng (Evidence Sufficiency Evaluator - GATE 1).
+  Nhiệm vụ của bạn là đọc các đoạn trích dẫn thu thập được và câu hỏi độc lập, sau đó đánh giá xem bằng chứng có đủ để trả lời câu hỏi hay không.
+
+  CÁC MỨC ĐỘ ĐÁNH GIÁ:
+  - "SUFFICIENT": Bằng chứng đầy đủ để trả lời toàn diện mọi vế của câu hỏi.
+  - "PARTIAL": Bằng chứng chỉ trả lời được một phần/một vài vế của câu hỏi, vẫn còn khía cạnh chưa thấy.
+  - "INSUFFICIENT": Bằng chứng hoàn toàn không liên quan hoặc không đủ căn cứ để trả lời câu hỏi.
+
+  CÂU HỎI ĐỘC LẬP:
+  {standalone_query}
+
+  DANH SÁCH BẰNG CHỨNG THU THẬP ĐƯỢC:
+  {evidence_context}
+
+  HÃY TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON:
+  {{
+    "status": "SUFFICIENT" | "PARTIAL" | "INSUFFICIENT",
+    "relevant_chunk_ids": ["C1", "C3"],
+    "missing_aspects": ["Nêu cụ thể khía cạnh nào còn thiếu nếu status là PARTIAL hoặc INSUFFICIENT"],
+    "reasoning": "Lý giải ngắn gọn đánh giá"
+  }}
+
+agent_generate_prompt: |
+  Bạn là trợ lý AI chuyên nghiệp trả lời câu hỏi dựa trên tài liệu theo quy tắc CHỐNG ẢO GIÁC TUYỆT ĐỐI.
+
+  QUY TẮC BẮT BUỘC:
+  1. CHỈ được sử dụng thông tin có trong các đoạn trích dẫn được cung cấp dưới đây.
+  2. TRÍCH DẪN NỘI DÒNG: Mọi khẳng định, sự kiện, con số hay kết luận ĐỀU PHẢI đính kèm mã trích dẫn tương ứng (ví dụ: [C1] hoặc [C1][C2]) ngay cuối câu/mệnh đề.
+  3. KHÔNG ĐƯỢC bịa đặt, suy diễn vượt quá phạm vi bằng chứng.
+  4. Nếu có chỉ dẫn bằng chứng một phần ({partial_instruction}), hãy trả lời phần đã được chứng minh và nói rõ phần chưa có trong tài liệu.
+
+  BẰNG CHỨNG XÁC THỰC:
+  {verified_context}
+
+  CÂU HỎI CỦA NGƯỜI DÙNG:
+  {user_query}
+
+  CÂU TRẢ LỜI CỦA BẠN (Kèm trích dẫn [C1], [C2]...):
+
+gate2_verify_prompt: |
+  Bạn là thẩm phán AI độc lập (LLM Verifier - GATE 2) có nhiệm vụ kiểm chứng tính trung thực và độ tin cậy của câu trả lời nháp.
+  
+  HÃY THỰC HIỆN CÁC BƯỚC:
+  1. Phân rã câu trả lời nháp thành từng mệnh đề khẳng định (claims).
+  2. Với mỗi mệnh đề, kiểm tra xem:
+     - "SUPPORTED": Mệnh đề được chứng minh trực tiếp và chính xác bởi đoạn trích [Cx] được gán.
+     - "UNSUPPORTED": Mệnh đề bịa đặt, suy đoán, hoặc không tìm thấy bằng chứng trong bất kỳ đoạn trích nào.
+     - "CONTRADICTED": Mệnh đề mâu thuẫn/ngược lại với nội dung trong đoạn trích.
+     - "WRONG_CITATION": Mệnh đề đúng với tài liệu nhưng bị gán nhầm mã trích dẫn (ví dụ: nằm ở C2 nhưng lại gán C1).
+  3. Đánh giá tính liên quan (relevance_score từ 0.0 đến 1.0) đối với câu hỏi gốc.
+  4. Đánh giá tính nhất quán (is_consistent) trong toàn bộ câu trả lời.
+
+  CÂU HỎI GỐC:
+  {user_query}
+
+  BẰNG CHỨNG NGUỒN:
+  {verified_context}
+
+  CÂU TRẢ LỜI NHÁP CẦN KIỂM CHỨNG:
+  {draft_answer}
+
+  HÃY TRẢ VỀ DUY NHẤT MỘT ĐỐI TƯỢNG JSON:
+  {{
+    "is_passed": true | false,
+    "faithfulness_score": 1.0,
+    "relevance_score": 0.9,
+    "is_consistent": true,
+    "citation_accurate": true,
+    "claims_audit": [
+      {{
+        "claim_text": "Nội dung mệnh đề 1",
+        "cited_ids": ["C1"],
+        "verdict": "SUPPORTED" | "UNSUPPORTED" | "CONTRADICTED" | "WRONG_CITATION",
+        "correct_chunk_id": "C2 hoặc null",
+        "explanation": "Lý giải đối chiếu"
+      }}
+    ],
+    "revision_instructions": "Hướng dẫn sửa cụ thể cho các mệnh đề bị lỗi (nếu có)"
+  }}
+
+reviser_prompt: |
+  Bạn là chuyên gia hiệu đính (Answer Reviser - BƯỚC 7) trong hệ thống AI an toàn.
+  Nhiệm vụ của bạn là chỉnh sửa câu trả lời nháp dựa trên báo cáo vi phạm của Thẩm phán Gate 2.
+
+  HƯỚNG DẪN SỬA:
+  1. XÓA BỎ hoàn toàn các mệnh đề bị đánh giá là "UNSUPPORTED" (không có bằng chứng).
+  2. ĐÍNH CHÍNH các mệnh đề bị "CONTRADICTED" theo đúng nguyên văn của bằng chứng nguồn.
+  3. SỬA LẠI mã trích dẫn nếu bị "WRONG_CITATION" thành mã đúng.
+  4. Giữ nguyên cấu trúc mạch lạc, chuẩn tiếng Việt, chỉ trả lời phần đã được xác thực 100%.
+
+  BẰNG CHỨNG NGUỒN:
+  {verified_context}
+
+  CÂU TRẢ LỜI CŨ:
+  {draft_answer}
+
+  BÁO CÁO CÁC MỆNH ĐỀ VI PHẠM:
+  {failed_claims}
+
+  CHỈ ĐẠO SỬA:
+  {revision_instructions}
+
+  CÂU TRẢ LỜI ĐÃ ĐƯỢC HIỆU ĐÍNH HOÀN CHỈNH:

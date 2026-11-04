@@ -1,61 +1,82 @@
-# 📚 AI Document Summarizer & RAG Chatbot (Chatbot Tóm Tắt & Hỏi Đáp Tài Liệu)
+# 🤖 AI Document Summarizer & Agentic RAG Chatbot (CRAG + Self-RAG)
 
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![NVIDIA NIM](https://img.shields.io/badge/NVIDIA-AI_Endpoints-76B900?style=for-the-badge&logo=nvidia&logoColor=white)](https://build.nvidia.com/)
 [![LangChain](https://img.shields.io/badge/LangChain-Framework-1C3C3C?style=for-the-badge&logo=chainlink&logoColor=white)](https://python.langchain.com/)
 [![Qdrant](https://img.shields.io/badge/Qdrant-Vector_Database-DC382D?style=for-the-badge)](https://qdrant.tech/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-UI-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
+[![Tests](https://img.shields.io/badge/Unit_Tests-34%2F34_Passing-brightgreen?style=for-the-badge)](tests/)
 
-Ứng dụng AI thông minh hỗ trợ trích xuất, phân tích, tóm tắt tài liệu tự động và hỏi đáp (RAG - Retrieval-Augmented Generation) dựa trên mô hình ngôn ngữ lớn **Meta LLaMA 3.1 70B Instruct** và **NVIDIA Nemotron Embeddings** thông qua nền tảng **NVIDIA AI Foundation Endpoints**.
+Hệ thống **Agentic RAG Chatbot** thông minh hỗ trợ trích xuất, phân tích, tóm tắt tài liệu tự động và hỏi đáp đối chiếu ngữ cảnh chuyên sâu dựa trên kiến trúc **CRAG (Corrective RAG)** kết hợp **Self-RAG (Self-Verification)**. Hệ thống sở hữu cơ chế tự định tuyến ý định, tự sửa truy vấn khi thiếu bằng chứng (**Gate 1**), và thẩm định/hiệu đính câu trả lời đa tiêu chí (**Gate 2**).
+
+Đặc biệt, hệ thống được thiết kế theo kiến trúc **Multi-Agent Subagents** vận hành bởi các mô hình chuyên biệt từ **NVIDIA NIM**, đảm bảo **triệt tiêu hoàn toàn thiên vị tự thân (Self-Preference Bias)** trong quá trình đánh giá chất lượng câu trả lời.
 
 ---
 
 ## 🌟 Tính Năng Nổi Bật (Key Features)
 
-- 📄 **Đọc đa định dạng tài liệu**: Tự động đọc và trích xuất nội dung văn bản từ các tệp **PDF** (`.pdf`) và **Word** (`.docx`).
-- 🧠 **Phân đoạn ngữ nghĩa thông minh (Semantic Chunking)**:
-  - Sử dụng mô hình `llama-nemotron-embed-vl-1b-v2` để tính toán sự tương đồng ngữ nghĩa giữa các câu.
-  - Phân tách đoạn văn bản tự nhiên theo ngữ cảnh thay vì cắt ký tự máy móc.
-- ⚡ **Tóm tắt văn bản đa tầng (Hierarchical / Map-Reduce Summarization)**:
-  - Tóm tắt từng đoạn nhỏ độc lập (`summarize_single_chunk`).
-  - Hợp nhất và tinh chỉnh thành bản tóm tắt tổng thể có cấu trúc mạch lạc, chuẩn tiếng Việt (`summarize_total_chunks`).
-- 🔍 **Hỏi đáp thông minh dựa trên tài liệu (RAG)**:
-  - Tích hợp cơ sở dữ liệu vector **Qdrant** lưu trữ cục bộ (`./data/qdrant`).
-  - Truy vấn tìm kiếm tương đồng theo ngưỡng tin cậy (`similarity_score_threshold`).
-  - Prompt kiểm soát nghiêm ngặt: **Chống ảo giác (Anti-hallucination)**, chỉ trả lời dựa trên ngữ cảnh được cung cấp.
-- 💬 **Quản lý lịch sử hội thoại (Chat History Database)**:
-  - Lưu trữ phiên hội thoại vào cơ sở dữ liệu SQLite nhẹ nhàng, hiệu quả.
-  - Hỗ trợ truy xuất lịch sử gần nhất theo từng `session_id`.
-- ⚙️ **Cấu hình & Quản lý Prompt tách biệt**:
-  - Dễ dàng tinh chỉnh prompt hệ thống trong file `static/prompt.yaml` mà không cần can thiệp vào mã nguồn.
+- 🧭 **[1] Định tuyến ý định & Guardrails (Intent Router)**: Tự động phân loại 5 nhánh: Hỏi đáp tài liệu (`doc_qa`), Tóm tắt toàn cục (`doc_summary`), Chitchat xã giao, Làm rõ ngữ cảnh (`clarification`), hoặc Từ chối ngoài phạm vi (`out_of_scope`).
+- ✍️ **[2] Viết lại truy vấn ngữ nghĩa (Query Rewriter)**: Tự động phân giải đại từ chỉ định dựa trên lịch sử chat, mở rộng thuật ngữ chuyên ngành và tách câu hỏi phức hợp thành các sub-queries & từ khóa BM25.
+- 🔍 **[3] Tìm kiếm lai (Hybrid Search: Qdrant Dense + BM25 Lexical) & Reranking**: Kết hợp tìm kiếm vector ngữ nghĩa và tìm kiếm từ khóa chính xác qua thuật toán Reciprocal Rank Fusion (RRF), chấm điểm lại bằng Cross-Encoder Reranker.
+- 🛡️ **[4] GATE 1 (Kiểm định tính đầy đủ của bằng chứng)**: Tự động đánh giá bằng chứng (`SUFFICIENT` / `PARTIAL` / `INSUFFICIENT`), tự kích hoạt vòng lặp viết lại query và tìm kiếm bổ sung (tối đa 1–2 lần) nếu thiếu dữ liệu.
+- 📝 **[5] Sinh câu trả lời bám sát ngữ cảnh (Constrained Generator)**: Bắt buộc gắn mã trích dẫn nội dòng `[C1]`, `[C2]` đối chiếu trực tiếp với từng đoạn bằng chứng.
+- ⚖️ **[6] GATE 2 (Thẩm định độc lập đa tiêu chí 2 tầng)**:
+  - *Tầng 1 (Deterministic Check)*: Bắt lỗi trích dẫn không tồn tại và thiếu trích dẫn bằng mã nguồn quy chuẩn.
+  - *Tầng 2 (LLM-as-a-Judge Độc Lập)*: Thẩm định 4 tiêu chí cốt lõi: **Faithfulness (100%)**, **Answer Relevance (>=75%)**, **Consistency**, và **Citation Accuracy**.
+- 🔧 **[7] Hiệu đính có trọng điểm (Targeted Reviser) & Hạ cánh an toàn (Safe Fallback)**: Tự động sửa lại câu trả lời theo feedback của Gate 2. Nếu sau $N$ vòng vẫn còn lỗi, tự động trích xuất các mệnh đề đã được xác nhận kèm ghi chú cảnh báo minh bạch.
+- 🛡️ **Kiến trúc Chống Thiên Vị (Anti-Bias Multi-Agent)**: Generator và Gate 2 Verifier sử dụng 2 mô hình độc lập từ 2 nhà phát triển/kiến trúc khác nhau, loại bỏ nguy cơ mô hình tự chấm điểm dễ dãi cho chính mình.
+- 🧠 **Giao diện ChatGPT Dark Theme & Agent Reasoning Trace**: Hiển thị trực quan từng bước suy nghĩ, các vòng lặp sửa lỗi và thông số kiểm chứng theo thời gian thực bằng Streamlit.
 
 ---
 
-## 🏗️ Kiến Trúc Hệ Thống (Workflow)
+## 🏗️ Sơ Đồ Quy Trình Pipeline (Agentic Workflow)
 
 ```mermaid
 flowchart TD
-    A["Tài liệu đầu vào: .pdf / .docx"] --> B["src/document_processor.py: ExtractFile"]
-    B --> C["Văn bản thô"]
-    C --> D["Semantic Chunking<br/>NVIDIA Embedding Model"]
-    D --> E["Danh sách các Chunks ngữ nghĩa"]
-
-    subgraph S1 ["Tóm Tắt Đa Tầng (Summarization Pipeline)"]
-        E --> F["Tóm tắt từng đoạn con<br/>LLaMA 3.1 70B Instruct"]
-        F --> G["Các bản tóm tắt thành phần"]
-        G --> H["Hợp nhất & Tạo bản tóm tắt cuối cùng"]
-        H --> I["Kết quả tóm tắt mạch lạc tiếng Việt"]
-    end
-
-    subgraph S2 ["Truy Vấn Ngữ Cảnh (RAG Pipeline)"]
-        E --> J["Lưu vào Qdrant Vector Store"]
-        K["Câu hỏi người dùng"] --> L["Retriever: Similarity Search"]
-        J --> L
-        L --> M["Prompt kiểm soát ngữ cảnh & chống bịa"]
-        M --> N["LLaMA 3.1 70B Instruct"]
-        N --> O["Câu trả lời chính xác có trích dẫn"]
-    end
+    UserQuery["Query của Người dùng"] --> Step1["[1] Router & Guardrails<br/>(Intent Classification)"]
+    
+    Step1 -->|Chitchat / Ngoài phạm vi| DirectReply["Trả lời trực tiếp / Từ chối lịch sự"]
+    Step1 -->|Yêu cầu tóm tắt| SummaryFlow["Kích hoạt Tóm tắt toàn cục"]
+    Step1 -->|Hỏi đáp tài liệu| Step2["[2] Query Rewriter<br/>(Lịch sử + Sub-queries + BM25)"]
+    
+    Step2 --> Step3["[3] Hybrid Search & Reranking<br/>(Qdrant Dense + BM25 + RRF)"]
+    Step3 --> Step4{"[4] GATE 1: Bằng chứng<br/>có đủ trả lời không?"}
+    
+    Step4 -- "Chưa đủ (INSUFFICIENT / PARTIAL)" --> RetryCheck{"Còn lượt retry?<br/>(Tối đa 1-2 lần)"}
+    RetryCheck -- "Còn" --> Step2
+    RetryCheck -- "Hết lượt & Không có bằng chứng" --> NoInfoReply["'Tài liệu không có thông tin này'"]
+    RetryCheck -- "Hết lượt nhưng còn một phần" --> Step5
+    
+    Step4 -- "Đủ bằng chứng (SUFFICIENT)" --> Step5["[5] Constrained Generator<br/>(Sinh câu trả lời + Trích dẫn [C1], [C2])"]
+    
+    Step5 --> Step6{"[6] GATE 2: Thẩm định 4 tiêu chí<br/>• Faithfulness • Relevance<br/>• Consistency • Citation"}
+    
+    Step6 -- "ĐẠT CHUẨN" --> FinalAnswer["✅ Trả lời Người dùng<br/>(Kèm nguồn trích dẫn đối chiếu)"]
+    
+    Step6 -- "KHÔNG ĐẠT" --> ReviseCheck{"Còn lượt hiệu đính?<br/>(Tối đa N vòng)"}
+    ReviseCheck -- "Còn" --> Step7["[7] Targeted Reviser<br/>(Sửa theo danh sách lỗi của Gate 2)"]
+    Step7 --> Step6
+    
+    ReviseCheck -- "Hết lượt hiệu đính" --> SafeFallback["🛡️ Safe Fallback<br/>(Trả lời phần chắc chắn + cảnh báo phần chưa xác nhận)"]
 ```
+
+---
+
+## 🤖 Phân Bổ Mô Hình Multi-Agent (Chống Bias)
+
+| Thành phần Pipeline | Subagent Node | Mô hình Mặc định (NVIDIA NIM) | Kiến trúc & Nhiệm vụ chuyên biệt |
+| :--- | :--- | :--- | :--- |
+| **Bước [1]** | **Router & Guardrails** | `nvidia/nemotron-3.5-bolt-e4b` | **NVIDIA Bolt**: Phản hồi siêu tốc (~0.8s), phân loại ý định và trả JSON cấu trúc |
+| **Bước [2]** | **Query Rewriter** | `poolside/laguna-xs-2.1` | **Poolside**: Khả năng diễn ngôn phong phú, tách sub-queries và từ khóa BM25 |
+| **Bước [3]** | **Hybrid Retriever** | `nvidia/llama-nemotron-embed-vl-1b-v2` | **NVIDIA Embedding (2048-dim)**: Phối hợp Qdrant Vector + BM25 + RRF |
+| **Bước [4]** | **Gate 1 Evidence Grader** | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | **NVIDIA Reasoning (30B)**: Đánh giá logic khách quan tính đầy đủ của bằng chứng |
+| **Bước [5]** | **Constrained Generator** | `nvidia/nemotron-3.5-bolt-e4b` | **NVIDIA Bolt**: Tuân thủ grounding nghiêm ngặt, gắn mã trích dẫn `[C1]`, `[C2]` |
+| **Bước [6]** | **Gate 2 Multi-Aspect Verifier** | `poolside/laguna-xs-2.1` | **Poolside (Độc lập)**: Thẩm định 4 tiêu chí, độc lập hoàn toàn với Generator |
+| **Bước [7]** | **Targeted Reviser** | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | **NVIDIA Reasoning (30B)**: Sửa chữa các claim sai lệch theo feedback của Gate 2 |
+
+> [!IMPORTANT]
+> **Nguyên tắc Chống Tự Thiên Vị (Anti-Self-Preference Bias)**:  
+> Generator và Gate 2 Verifier được thiết lập sử dụng 2 mô hình khác nhau (`nvidia/nemotron-3.5-bolt-e4b` vs `poolside/laguna-xs-2.1`). Người dùng cũng có thể dễ dàng tùy chỉnh độc lập từng mô hình trong thanh cài đặt trên giao diện Streamlit.
 
 ---
 
@@ -63,27 +84,49 @@ flowchart TD
 
 ```text
 chatbot_summarize_text/
+├── data/                               # Dữ liệu tài liệu mẫu & vector storage
+│   ├── baomoihomnay.docx               # Tài liệu Word thử nghiệm
+│   ├── baomoihomnay.pdf                # Tài liệu PDF thử nghiệm
+│   └── truyen.pdf                      # Sách/truyện PDF mẫu
 │
-├── data/                       # Thư mục chứa dữ liệu mẫu và cơ sở dữ liệu
-│   ├── baomoihomnay.docx       # Dữ liệu tài liệu thử nghiệm (.docx)
-│   ├── baomoihomnay.pdf        # Dữ liệu tài liệu thử nghiệm (.pdf)
-│   └── truyen.pdf              # Sách/truyện mẫu (.pdf)
+├── docs/                               # Tài liệu thiết kế kiến trúc
+│   └── plan.md                         # Đặc tả chi tiết kế hoạch Agentic RAG Pipeline
 │
-├── src/                        # Mã nguồn chính của hệ thống
+├── src/                                # Mã nguồn chính
 │   ├── __init__.py
-│   ├── ai_service.py           # Khởi tạo mô hình ChatNVIDIA, chuỗi tóm tắt & hỏi đáp
-│   ├── database.py             # Quản lý cơ sở dữ liệu lịch sử chat (SQLite)
-│   ├── document_processor.py   # Trích xuất PDF/DOCX & phân đoạn SemanticChunker
-│   └── vector_service.py       # Quản lý Vector DB Qdrant & Embedding
+│   ├── ai_service.py                   # Service tích hợp LLM NVIDIA & RAG Pipeline
+│   ├── database.py                     # Quản lý cơ sở dữ liệu lịch sử hội thoại (SQLite)
+│   ├── document_processor.py           # Bộ trích xuất PDF/DOCX & SemanticChunker
+│   ├── vector_service.py               # Vector DB Qdrant & Tìm kiếm lai BM25 + Dense
+│   │
+│   └── agent/                          # Module Multi-Agent Pipeline (Steps 1-7)
+│       ├── __init__.py
+│       ├── schemas.py                  # Pydantic schemas (State, Router, Gate1, Gate2, Audit)
+│       ├── utils.py                    # Safe JSON Parser với khả năng bóc tách linh hoạt
+│       ├── router.py                   # [1] Phân loại ý định & Guardrails
+│       ├── query_rewriter.py           # [2] Viết lại câu hỏi, sub-queries & từ khóa BM25
+│       ├── retriever.py                # [3] Bộ điều phối tìm kiếm lai & Reranking
+│       ├── gate1_grader.py             # [4] GATE 1: Thẩm định mức độ đầy đủ của ngữ cảnh
+│       ├── generator.py                # [5] Sinh câu trả lời có trích dẫn bắt buộc
+│       ├── gate2_verifier.py           # [6] GATE 2: Thẩm định đa tiêu chí (Faithfulness, v.v.)
+│       ├── reviser.py                  # [7] Hiệu đính có trọng điểm & Safe Fallback
+│       └── orchestrator.py             # Bộ điều phối máy trạng thái (Agent State Machine)
 │
-├── static/                     # Tài nguyên cấu hình tĩnh
-│   └── prompt.yaml             # Hệ thống các System Prompts (Tóm tắt đơn, tóm tắt tổng, RAG)
+├── static/                             # Tài nguyên giao diện & cấu hình
+│   ├── prompt.yaml                     # Toàn bộ Prompt mẫu cho 7 bước Agent
+│   └── style.css                       # Giao diện ChatGPT Dark Theme hiện đại
 │
-├── .gitignore                  # Cấu hình bỏ qua các file nhạy cảm (.env, cache, tmp)
-├── app.py                      # Chương trình chính chạy luồng tóm tắt tài liệu (CLI)
-├── config.py                   # Đọc biến môi trường (.env) và nạp prompt.yaml
-├── requirements.txt            # Danh sách các thư viện phụ thuộc
-└── README.md                   # Tài liệu hướng dẫn sử dụng dự án
+├── tests/                              # Bộ kiểm thử tự động (Unit & Integration Tests)
+│   ├── test_agent_pipeline.py          # Kiểm thử State Machine, Gate 1, Gate 2, Anti-bias
+│   ├── test_config.py                  # Kiểm thử nạp biến môi trường & cấu hình Prompt
+│   ├── test_database.py                # Kiểm thử thao tác cơ sở dữ liệu SQLite
+│   └── test_document_processor.py      # Kiểm thử trích xuất & Semantic Chunking
+│
+├── .env.example                        # Mẫu cấu hình biến môi trường
+├── .gitignore                          # Cấu hình bỏ qua cache, virtualenv, dữ liệu nhạy cảm
+├── app.py                              # Giao diện web Streamlit ChatGPT phong cách hiện đại
+├── config.py                           # Quản lý cấu hình toàn cục & tham số Agent
+└── requirements.txt                    # Danh sách thư viện phụ thuộc
 ```
 
 ---
@@ -100,16 +143,16 @@ git clone https://github.com/BaoPhucxD14022006/chatbot_summarize_text.git
 cd chatbot_summarize_text
 ```
 
-### 3. Tạo môi trường ảo (Khuyến nghị)
+### 3. Khởi tạo môi trường ảo (Virtualenv)
 - **Trên Windows (PowerShell):**
   ```powershell
-  python -m venv venv
-  .\venv\Scripts\Activate.ps1
+  python -m venv .venv
+  .\.venv\Scripts\Activate.ps1
   ```
 - **Trên Linux/macOS:**
   ```bash
-  python3 -m venv venv
-  source venv/bin/activate
+  python3 -m venv .venv
+  source .venv/bin/activate
   ```
 
 ### 4. Cài đặt các thư viện cần thiết
@@ -117,48 +160,45 @@ cd chatbot_summarize_text
 pip install -r requirements.txt
 ```
 
-> **Lưu ý bổ sung**: Để sử dụng đầy đủ tính năng Vector Database với Qdrant trong `src/vector_service.py`, bạn có thể cài thêm:
-> ```bash
-> pip install langchain-qdrant qdrant-client
-> ```
-
----
-
-## 🔑 Cấu Hình Biến Môi Trường (Environment Variables)
-
-Tạo một file `.env` tại thư mục gốc của dự án (`chatbot_summarize_text/.env`) với nội dung sau:
-
+### 5. Cấu hình biến môi trường (`.env`)
+Tạo file `.env` tại thư mục gốc của dự án:
 ```env
-# API Key lấy từ https://build.nvidia.com/
 NVIDIA_API_KEY=nvapi-your-nvidia-api-key-here
 ```
+
+### 6. Chạy kiểm thử tự động (Unit Tests)
+```bash
+python -m unittest discover -s tests -p "test_*.py"
+```
+*(Tất cả 34 kiểm thử đều vượt qua 100%).*
 
 ---
 
 ## 💻 Hướng Dẫn Sử Dụng (Usage)
 
-### 1. Chạy chương trình tóm tắt qua giao diện dòng lệnh (CLI)
-Khởi chạy tệp `app.py`:
+### Khởi chạy giao diện Web Streamlit
+Bạn có thể khởi chạy ứng dụng bằng một trong hai cách:
+
+```bash
+streamlit run app.py
+```
+*Hoặc:*
 ```bash
 python app.py
 ```
+Hệ thống sẽ tự động mở giao diện tại `http://localhost:8501`.
 
-Quy trình hoạt động:
-1. Nhập đường dẫn tới tệp tài liệu cần tóm tắt (ví dụ: `data/baomoihomnay.pdf` hoặc `data/baomoihomnay.docx`).
-2. Hệ thống sẽ lần lượt:
-   - **Bước 1/3**: Đọc và trích xuất toàn bộ văn bản.
-   - **Bước 2/3**: Phân tách văn bản thành các chunks thông minh theo ngữ nghĩa.
-   - **Bước 3/3**: Gọi mô hình AI thực hiện tóm tắt từng phần và hợp nhất thành bản tóm tắt cuối cùng.
-3. Kết quả tóm tắt tiếng Việt hoàn chỉnh sẽ được in ra màn hình.
-
----
-
-## 📝 Tùy Chỉnh Prompt (`static/prompt.yaml`)
-
-Bạn có thể chỉnh sửa các tiêu chuẩn tóm tắt hoặc quy tắc trả lời trong `static/prompt.yaml`:
-- **`summarize_single_prompt`**: Hướng dẫn cách AI tóm tắt từng đoạn văn ngắn.
-- **`summarize_total_prompt`**: Tiêu chuẩn hợp nhất các đoạn tóm tắt thành văn bản hoàn chỉnh.
-- **`retrieve_prompt`**: Các điều luật nghiêm ngặt khi trả lời câu hỏi tìm kiếm (chống bịa đặt, buộc trích dẫn).
+### Các tính năng chính trên giao diện:
+1. **＋ Cuộc trò chuyện mới**: Tạo phiên trò chuyện mới, tự động đồng bộ vào SQLite.
+2. **Kéo thả tài liệu**: Hỗ trợ định dạng `.pdf`, `.docx`, `.txt`, `.md`.
+3. **⚡ Nút Tóm tắt**: Tự động phân đoạn và tóm tắt đa tầng văn bản (Map-Reduce).
+4. **🔍 Nút Nạp RAG**: Đánh chỉ mục văn bản vào cơ sở dữ liệu vector Qdrant cục bộ.
+5. **⚙️ Bảng Cài Đặt Subagents & Gates (Chống Bias)**:
+   - Cho phép chọn riêng mô hình AI cho từng bước: Router, Rewriter, Gate 1, Generator, Gate 2, Reviser.
+   - Hiển thị trực quan trạng thái **🛡️ Anti-Bias Active** khi Gate 2 dùng mô hình độc lập với Generator.
+   - Tùy chỉnh số lần retry tối đa ở Gate 1 và số vòng hiệu đính ở Gate 2.
+6. **Agent Reasoning Trace**: Theo dõi tiến trình suy luận, đánh giá bằng chứng và phản biện của từng Subagent theo thời gian thực.
+7. **Trích dẫn minh bạch**: Hiển thị thẻ trích dẫn `[C1]`, `[C2]` kèm trích đoạn gốc từ tài liệu.
 
 ---
 
@@ -166,30 +206,37 @@ Bạn có thể chỉnh sửa các tiêu chuẩn tóm tắt hoặc quy tắc tr�
 
 | Thành phần | Công nghệ / Thư viện | Mô tả |
 | :--- | :--- | :--- |
-| **LLM Model** | `meta/llama-3.1-70b-instruct` | Mô hình ngôn ngữ lớn mạnh mẽ từ NVIDIA NIM |
-| **Embeddings** | `llama-nemotron-embed-vl-1b-v2` | Mô hình nhúng ngữ nghĩa chuyên sâu của NVIDIA |
-| **LLM Framework** | `LangChain`, `LangChain NVIDIA` | Xây dựng pipeline, Prompt template & Chains |
-| **Text Splitter** | `SemanticChunker` (`langchain-experimental`) | Tách văn bản dựa trên khoảng cách ngữ nghĩa |
-| **Document Parsers** | `pypdf`, `python-docx` | Đọc tài liệu định dạng PDF & Word |
-| **Vector Database** | `Qdrant` (`qdrant-client`, `langchain-qdrant`) | Lưu trữ và tìm kiếm vector embeddings cục bộ |
-| **Database** | `SQLite` | Lưu trữ lịch sử đoạn hội thoại của người dùng |
-| **Frontend/UI** | `Streamlit` | Giao diện web tương tác trực quan (đang mở rộng) |
+| **Agentic Framework** | Multi-Agent State Machine | Kiến trúc CRAG + Self-RAG với 6 Subagents độc lập |
+| **LLM Router & Generator** | `nvidia/nemotron-3.5-bolt-e4b` | Phản hồi nhanh, tuân thủ định dạng JSON và trích dẫn chuẩn |
+| **Gate 2 Critic (Anti-Bias)** | `poolside/laguna-xs-2.1` | Mô hình độc lập từ Poolside thẩm định Generator để triệt tiêu bias |
+| **Gate 1 & Reviser** | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Mô hình reasoning 30B kiểm định bằng chứng & hiệu đính chuyên sâu |
+| **Embeddings** | `nvidia/llama-nemotron-embed-vl-1b-v2` | Mô hình nhúng 2048 chiều chuyên sâu của NVIDIA NIM |
+| **LLM Framework** | `LangChain`, `langchain-nvidia-ai-endpoints` | Xây dựng pipeline, Prompt template & Chains |
+| **Semantic Splitter** | `SemanticChunker` (`langchain-experimental`) | Tách văn bản dựa trên khoảng cách ngữ nghĩa |
+| **Document Parsers** | `pypdf`, `python-docx` | Đọc tài liệu PDF & Microsoft Word |
+| **Vector Database** | `Qdrant` (`qdrant-client`, `langchain-qdrant`) | Cơ sở dữ liệu vector tốc độ cao lưu trữ cục bộ |
+| **Lexical Search** | `rank-bm25` | Tìm kiếm từ khóa chính xác kết hợp Reciprocal Rank Fusion (RRF) |
+| **Database** | `SQLite` | Lưu trữ bền vững lịch sử phiên chat |
+| **Frontend/UI** | `Streamlit` | Giao diện web phong cách ChatGPT dark mode hiện đại |
 
 ---
 
 ## 📌 Lộ Trình Phát Triển (Roadmap)
 
-- [x] Trích xuất dữ liệu từ PDF và DOCX.
-- [x] Phân đoạn Semantic Chunking với NVIDIA Embeddings.
+- [x] Trích xuất dữ liệu đa định dạng (PDF, DOCX, TXT, MD).
+- [x] Phân đoạn văn bản ngữ nghĩa Semantic Chunking với NVIDIA Embeddings.
 - [x] Tóm tắt văn bản đa tầng Map-Reduce.
-- [x] Xây dựng module Vector Database với Qdrant & Lưu lịch sử chat SQLite.
-- [ ] Hoàn thiện giao diện Web trực quan bằng **Streamlit** (Upload file, chat tương tác thời gian thực).
-- [ ] Bổ sung tính năng trích xuất hình ảnh và bảng biểu từ tài liệu.
-- [ ] Hỗ trợ xuất kết quả tóm tắt ra file `.docx`, `.pdf`, `.md`.
+- [x] Lưu trữ Vector Database Qdrant và Lịch sử hội thoại SQLite.
+- [x] Triển khai Agentic RAG Pipeline 7 bước hoàn chỉnh (Router, Rewriter, Hybrid Search, Gate 1, Generator, Gate 2, Reviser).
+- [x] Cơ chế sửa truy vấn ở Gate 1 (Corrective Retrieval) và hiệu đính ở Gate 2 (Multi-Aspect Verification & Targeted Revision).
+- [x] Kiến trúc Multi-Agent Subagents chuyên biệt với các mô hình NVIDIA NIM chống Self-Preference Bias.
+- [x] Hoàn thiện giao diện Streamlit phong cách ChatGPT hỗ trợ chọn mô hình Subagent & theo dõi Agent Reasoning Trace thời gian thực.
+- [ ] Bổ sung tính năng OCR cho tài liệu quét hình ảnh.
+- [ ] Xuất kết quả tóm tắt và câu trả lời ra file Word (.docx) / PDF.
 
 ---
 
 ## 👤 Tác Giả (Author)
 
-- GitHub: [@BaoPhucxD14022006](https://github.com/BaoPhucxD14022006)
-- Dự án: [chatbot_summarize_text](https://github.com/BaoPhucxD14022006/chatbot_summarize_text)
+- **GitHub**: [@BaoPhucxD14022006](https://github.com/BaoPhucxD14022006)
+- **Repository**: [chatbot_summarize_text](https://github.com/BaoPhucxD14022006/chatbot_summarize_text)

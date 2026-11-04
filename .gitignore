@@ -1,4 +1,55 @@
+# Environment variables and secrets
 .env
+.env.*
+!.env.example
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python bytecode & cache
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+
+# Databases & Vector store local data
+*.db
+*.sqlite
+*.sqlite3
+data/qdrant/
+data/*.db
+data/*.sqlite3
+
+# IDE & Editor configs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary and log files
+*.log
 tmp.py
+scratch/
+
+# Datasets and benchmark files
+*.parquet
+evaluation/ragbench/
+
+# evaluation by ragbench
+evaluation/
