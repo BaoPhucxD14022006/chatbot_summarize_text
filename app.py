@@ -13,7 +13,12 @@ from langchain_core.documents import Document
 from config import AgentConfig, Config, STYLE_PATH
 from src.ai_service import NvidiaLLMService
 from src.database import HistoryChat, HistoryChatDatabase
-from src.document_processor import DocumentChunker, DocumentExtractor, DocumentProfile
+from src.document_processor import (
+    DocumentChunker,
+    DocumentExtractor,
+    DocumentProfile,
+    build_quick_profile,
+)
 from src.ocr_service import VisionOCRService
 from src.vector_service import VectorDatabase
 
@@ -57,6 +62,9 @@ def init_session_state() -> None:
 
     if "pending_prompt" not in st.session_state:
         st.session_state.pending_prompt = None
+
+    if "trigger_quick_summary" not in st.session_state:
+        st.session_state.trigger_quick_summary = False
 
     if "subagent_models" not in st.session_state:
         st.session_state.subagent_models = {
@@ -157,12 +165,10 @@ with st.sidebar:
                     pages = extractor.extract_pages()
                     ocr_progress_slot.empty()
 
-                    # Chunk and generate profile
-                    chunker = DocumentChunker(extracted_text)
-                    doc_chunks = chunker.split_to_document_chunks(
-                        source_name=uploaded_file.name, pages=pages
+                    # Build quick profile locally without blocking on SemanticChunker API calls
+                    doc_profile = build_quick_profile(
+                        extracted_text, file_name=uploaded_file.name, pages=pages
                     )
-                    doc_profile = chunker.generate_profile(file_name=uploaded_file.name)
 
                     st.session_state.doc_info = {
                         "name": uploaded_file.name,
@@ -170,8 +176,9 @@ with st.sidebar:
                         "size": f"{uploaded_file.size / 1024:.1f} KB",
                         "char_count": len(extracted_text),
                         "text": extracted_text,
-                        "chunks": [dc.content for dc in doc_chunks],
-                        "doc_chunks": doc_chunks,
+                        "pages": pages,
+                        "chunks": [],
+                        "doc_chunks": [],
                         "profile": doc_profile,
                         "extraction_stats": extractor.extraction_stats,
                     }
@@ -195,48 +202,26 @@ with st.sidebar:
                 if ocr_pages > 0
                 else ""
             )
+            chunks_count = len(doc.get("chunks", []))
+            chunk_status = (
+                f"Đoạn RAG: `{chunks_count}`"
+                if chunks_count > 0
+                else "Sẵn sàng tóm tắt (Chưa nạp RAG)"
+            )
             st.success(
                 f"**{doc['name']}**  \n"
-                f"Kích thước: `{doc['size']}` | Ký tự: `{doc['char_count']:,}` | Đoạn: `{len(doc.get('chunks', []))}`{ocr_badge}"
+                f"Kích thước: `{doc['size']}` | Ký tự: `{doc['char_count']:,}` | {chunk_status}{ocr_badge}"
             )
 
             col1, col2 = st.columns(2)
 
-            # Button 1: Quick Summarization
+            # Button 1: Quick Streaming Summarization
             with col1:
                 if st.button("Tóm tắt", use_container_width=True):
-                    with st.spinner("Đang phân đoạn và tóm tắt đa tầng..."):
-                        try:
-                            chunks = doc.get("chunks", [])
-                            ai = NvidiaLLMService(
-                                api_key=st.session_state.api_key,
-                                model_name=st.session_state.active_model,
-                                subagent_models=st.session_state.subagent_models,
-                            )
-                            summary = ai.summarize_total_chunks(chunks)
+                    st.session_state.trigger_quick_summary = True
+                    st.rerun()
 
-                            # Save to chat history
-                            summary_msg = (
-                                f"### Bản Tóm Tắt Toàn Cục: `{doc['name']}`\n\n"
-                                f"{summary}\n\n"
-                                f"---\n*Tổng số đoạn phân tích: {len(chunks)} chunks*"
-                            )
-                            st.session_state.messages.append(
-                                {"role": "assistant", "content": summary_msg}
-                            )
-                            db.insert_history(
-                                HistoryChat(
-                                    session_id=st.session_state.session_id,
-                                    chat_id=len(st.session_state.messages),
-                                    role="assistant",
-                                    content=summary_msg,
-                                )
-                            )
-                            st.rerun()
-                        except Exception as err:
-                            st.error(f"Lỗi tóm tắt: {err}")
-
-            # Button 2: Index to Qdrant & BM25
+            # Button 2: Lazy Semantic Chunking + Index to Qdrant & BM25
             with col2:
                 btn_label = "Đã nạp" if st.session_state.is_indexed else "Nạp RAG"
                 if st.button(
@@ -244,10 +229,20 @@ with st.sidebar:
                     use_container_width=True,
                     disabled=st.session_state.is_indexed,
                 ):
-                    with st.spinner("Đang lập chỉ mục Hybrid Search (Qdrant Dense + BM25)..."):
+                    with st.spinner("Đang phân đoạn ngữ nghĩa & lập chỉ mục Hybrid Search..."):
                         try:
+                            doc_chunks = doc.get("doc_chunks") or []
+                            if not doc_chunks:
+                                chunker = DocumentChunker(doc["text"])
+                                doc_chunks = chunker.split_to_document_chunks(
+                                    source_name=doc["name"],
+                                    pages=doc.get("pages"),
+                                )
+                                doc["doc_chunks"] = doc_chunks
+                                doc["chunks"] = [dc.content for dc in doc_chunks]
+                                doc["profile"] = chunker.generate_profile(file_name=doc["name"])
+
                             vdb = VectorDatabase(api_key=st.session_state.api_key)
-                            doc_chunks = doc.get("doc_chunks", [])
                             langchain_docs = [
                                 Document(
                                     page_content=dc.content,
@@ -255,6 +250,9 @@ with st.sidebar:
                                         "source": dc.source,
                                         "chunk_id": dc.chunk_id,
                                         "page": dc.page,
+                                        "extraction_method": dc.metadata.get(
+                                            "extraction_method", "native_text"
+                                        ),
                                     },
                                 )
                                 for dc in doc_chunks
@@ -499,9 +497,54 @@ for msg in st.session_state.messages:
             )
 
 
+def _stream_summary_to_chat(ai_service: NvidiaLLMService, doc_info: Dict[str, Any]) -> str:
+    """Streams document summary progressively into a placeholder and returns full Markdown."""
+    header = f"### Bản Tóm Tắt Toàn Cục: `{doc_info['name']}`\n\n"
+    placeholder = st.empty()
+    acc_parts: List[str] = []
+    for piece in ai_service.stream_summarize_document(doc_info.get("text", "")):
+        acc_parts.append(piece)
+        placeholder.markdown(header + "".join(acc_parts) + " |")
+    final_msg = header + "".join(acc_parts).strip()
+    placeholder.markdown(final_msg)
+    return final_msg
+
+
 # ==============================================================================
 # Chat Input & Agentic Response Handling
 # ==============================================================================
+if st.session_state.trigger_quick_summary and st.session_state.doc_info:
+    st.session_state.trigger_quick_summary = False
+    target_doc = st.session_state.doc_info
+    with st.chat_message("assistant"):
+        try:
+            ai_service = NvidiaLLMService(
+                api_key=st.session_state.api_key,
+                model_name=st.session_state.active_model,
+                subagent_models=st.session_state.subagent_models,
+            )
+            summary_msg = _stream_summary_to_chat(ai_service, target_doc)
+            st.session_state.messages.append(
+                {"role": "assistant", "content": summary_msg}
+            )
+            db.insert_history(
+                HistoryChat(
+                    session_id=st.session_state.session_id,
+                    chat_id=len(st.session_state.messages),
+                    role="assistant",
+                    content=summary_msg,
+                )
+            )
+            st.download_button(
+                label="Tải xuống bản tóm tắt (.md)",
+                data=summary_msg,
+                file_name="tom_tat_tai_lieu.md",
+                mime="text/markdown",
+                key=f"dl_live_{len(st.session_state.messages)}",
+            )
+        except Exception as err:
+            st.error(f"Lỗi tóm tắt: {err}")
+
 user_prompt = st.chat_input("Hỏi bất kỳ điều gì về tài liệu hoặc yêu cầu tóm tắt...")
 
 # Handle clicked prompt card
@@ -572,17 +615,12 @@ if user_prompt:
             )
 
             # Check if router redirected to document summary
+            already_streamed = False
             if agent_state.final_answer == "TRIGGER_DOC_SUMMARY" and st.session_state.doc_info:
-                with st.spinner("Đang chạy tóm tắt tài liệu toàn cục..."):
-                    summary_text = ai_service.summarize_total_chunks(
-                        st.session_state.doc_info.get("chunks", [])
-                    )
-                    answer_text = (
-                        f"### Bản Tóm Tắt Toàn Cục: `{st.session_state.doc_info['name']}`\n\n"
-                        f"{summary_text}"
-                    )
-                    sources = []
-                    is_verified = False
+                answer_text = _stream_summary_to_chat(ai_service, st.session_state.doc_info)
+                sources = []
+                is_verified = False
+                already_streamed = True
             else:
                 answer_text = agent_state.final_answer
                 sources = [
@@ -596,14 +634,15 @@ if user_prompt:
                 ]
                 is_verified = agent_state.is_verified
 
-            # Render Typewriter Output
-            response_placeholder = st.empty()
-            streamed_output = ""
-            for char_token in answer_text.split(" "):
-                streamed_output += char_token + " "
-                response_placeholder.markdown(streamed_output + "▌")
-                time.sleep(0.01)
-            response_placeholder.markdown(streamed_output)
+            # Render Typewriter Output for non-streamed responses
+            if not already_streamed:
+                response_placeholder = st.empty()
+                streamed_output = ""
+                for char_token in answer_text.split(" "):
+                    streamed_output += char_token + " "
+                    response_placeholder.markdown(streamed_output + " |")
+                    time.sleep(0.01)
+                response_placeholder.markdown(streamed_output)
 
             # Verification Badge
             if is_verified:

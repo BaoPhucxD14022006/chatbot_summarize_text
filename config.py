@@ -93,6 +93,14 @@ class Config:
     OCR_TIMEOUT_SECONDS: int = int(os.getenv("OCR_TIMEOUT_SECONDS", "60"))
     OCR_MAX_WORKERS: int = int(os.getenv("OCR_MAX_WORKERS", "3"))
 
+    # Streaming Summarization settings
+    SUMMARY_FAST_PATH_MAX_CHARS: int = int(
+        os.getenv("SUMMARY_FAST_PATH_MAX_CHARS", "25000")
+    )
+    SUMMARY_CHUNK_SIZE: int = int(os.getenv("SUMMARY_CHUNK_SIZE", "6000"))
+    SUMMARY_CHUNK_OVERLAP: int = int(os.getenv("SUMMARY_CHUNK_OVERLAP", "400"))
+    SUMMARY_MAX_WORKERS: int = int(os.getenv("SUMMARY_MAX_WORKERS", "3"))
+
 
 class AgentConfig:
     """Configuration specific to the Agentic RAG Pipeline (Gate 1 & Gate 2)."""

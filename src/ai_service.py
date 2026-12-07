@@ -1,6 +1,8 @@
 """AI Service module for LLM summarization and Agentic RAG Pipeline."""
 
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
@@ -9,7 +11,7 @@ from langchain_nvidia_ai_endpoints import ChatNVIDIA
 from config import Config, Prompt
 from src.agent.orchestrator import AgentOrchestrator
 from src.agent.schemas import AgentState, AgentStepLog
-from src.document_processor import DocumentProfile
+from src.document_processor import DocumentProfile, iter_fast_chunks
 from src.vector_service import VectorDatabase
 
 
@@ -118,31 +120,127 @@ class NvidiaLLMService:
             return ""
         return self._single_chunk_chain.invoke({"chunk_text": cleaned_text})
 
+    def stream_summarize_single_chunk(self, chunk_text: str) -> Iterator[str]:
+        """Streams summary tokens for a single section of text."""
+        cleaned_text = chunk_text.strip()
+        if not cleaned_text:
+            return
+        for piece in self._single_chunk_chain.stream({"chunk_text": cleaned_text}):
+            if piece:
+                yield str(piece)
+
+    def stream_summarize_document(
+        self,
+        text: str,
+        fast_path_max_chars: Optional[int] = None,
+        chunk_size: Optional[int] = None,
+        chunk_overlap: Optional[int] = None,
+        max_workers: Optional[int] = None,
+    ) -> Iterator[str]:
+        """Streams document summary progressively with Fast-Path and Producer-Consumer chunking."""
+        cleaned = text.strip()
+        if not cleaned:
+            return
+
+        fast_limit = (
+            fast_path_max_chars
+            if fast_path_max_chars is not None
+            else Config.SUMMARY_FAST_PATH_MAX_CHARS
+        )
+        if len(cleaned) <= fast_limit:
+            yield from self.stream_summarize_single_chunk(cleaned)
+            return
+
+        chunk_gen = iter_fast_chunks(
+            cleaned, chunk_size=chunk_size, chunk_overlap=chunk_overlap
+        )
+        first_chunk = next(chunk_gen, None)
+        if first_chunk is None:
+            return
+
+        workers = max(
+            1, max_workers if max_workers is not None else Config.SUMMARY_MAX_WORKERS
+        )
+        section_summaries: List[str] = []
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            pending: deque[Tuple[int, Future[str]]] = deque()
+            next_idx = 2
+
+            def _enqueue_up_to_capacity() -> None:
+                nonlocal next_idx
+                while len(pending) < workers:
+                    nxt_chunk = next(chunk_gen, None)
+                    if nxt_chunk is None:
+                        break
+                    fut = executor.submit(self.summarize_single_chunk, nxt_chunk)
+                    pending.append((next_idx, fut))
+                    next_idx += 1
+
+            # Start summarizing upcoming chunks immediately while Chunk 1 streams live
+            _enqueue_up_to_capacity()
+
+            yield "#### Phần 1\n\n"
+            chunk1_parts: List[str] = []
+            for token in self.stream_summarize_single_chunk(first_chunk):
+                chunk1_parts.append(token)
+                yield token
+            chunk1_summary = "".join(chunk1_parts).strip()
+            if chunk1_summary:
+                section_summaries.append(chunk1_summary)
+
+            while pending:
+                idx, fut = pending.popleft()
+                sec_summary = fut.result().strip()
+                _enqueue_up_to_capacity()
+                if sec_summary:
+                    section_summaries.append(sec_summary)
+                    yield f"\n\n#### Phần {idx}\n\n{sec_summary}"
+
+        if len(section_summaries) > 1:
+            yield "\n\n---\n\n### Tổng Kết Toàn Cục\n\n"
+            consolidated_input = "\n\n".join(section_summaries)
+            for piece in self._total_summary_chain.stream({"final_text": consolidated_input}):
+                if piece:
+                    yield str(piece)
+
     def summarize_total_chunks(
         self,
         chunks_list_text: List[str],
         on_progress: Optional[Callable[[int, int], None]] = None,
     ) -> str:
-        """Summarizes multiple chunks and creates a consolidated summary."""
+        """Summarizes multiple chunks concurrently (preserving order) and consolidates them."""
         valid_chunks = [c for c in chunks_list_text if c and c.strip()]
         if not valid_chunks:
             return ""
 
         if len(valid_chunks) == 1:
+            if on_progress:
+                on_progress(1, 1)
             return self.summarize_single_chunk(valid_chunks[0])
 
         total = len(valid_chunks)
-        summaries: List[str] = []
+        ordered_summaries: List[Optional[str]] = [None] * total
+        workers = min(max(1, Config.SUMMARY_MAX_WORKERS), total)
 
-        for index, chunk_text in enumerate(valid_chunks, start=1):
-            if on_progress:
-                on_progress(index, total)
-            else:
-                print(f"Đang tóm tắt đoạn {index}/{total}...")
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            future_to_idx = {
+                executor.submit(self.summarize_single_chunk, chunk_text): idx
+                for idx, chunk_text in enumerate(valid_chunks)
+            }
+            completed = 0
+            for future in as_completed(future_to_idx):
+                idx = future_to_idx[future]
+                ordered_summaries[idx] = future.result()
+                completed += 1
+                if on_progress:
+                    on_progress(completed, total)
 
-            chunk_summary = self.summarize_single_chunk(chunk_text)
-            if chunk_summary:
-                summaries.append(chunk_summary)
+        summaries = [s for s in ordered_summaries if s]
+        if not summaries:
+            return ""
+        if len(summaries) == 1:
+            return summaries[0]
 
         consolidated_input = "\n\n".join(summaries)
         return self._total_summary_chain.invoke({"final_text": consolidated_input})

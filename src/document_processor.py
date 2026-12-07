@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 import docx
 from pypdf import PdfReader
 from langchain_experimental.text_splitter import SemanticChunker
@@ -346,21 +346,7 @@ class DocumentChunker:
         if not self.chunks:
             self.split_to_chunk()
 
-        # Heuristic keywords extraction (words with length >= 4 appearing frequently)
-        words = re.findall(r"\b[A-Za-zÀ-ỹ0-9_]{4,}\b", self.text.lower())
-        stopwords = {
-            "những", "chúng", "người", "trong", "được", "không", "nhiều", "thông",
-            "trình", "trường", "thời", "chính", "thực", "phần", "pháp", "điểm",
-            "theo", "khác", "dưới", "trên", "giữa", "hiện", "hoặc", "cũng", "đang"
-        }
-        word_freq: Dict[str, int] = {}
-        for w in words:
-            if w not in stopwords:
-                word_freq[w] = word_freq.get(w, 0) + 1
-
-        top_keywords = sorted(word_freq.keys(), key=lambda x: word_freq[x], reverse=True)[:10]
-
-        # Sample topic snippets from first few chunks
+        top_keywords = _extract_top_keywords(self.text)
         sample_topics = [c[:80].strip() + "..." for c in self.chunks[:3]]
 
         return DocumentProfile(
@@ -370,6 +356,104 @@ class DocumentChunker:
             keywords=top_keywords,
             sample_topics=sample_topics,
         )
+
+
+def _extract_top_keywords(text: str, limit: int = 10) -> List[str]:
+    """Extracts frequent domain keywords from text while filtering common Vietnamese stopwords."""
+    words = re.findall(r"\b[A-Za-zÀ-ỹ0-9_]{4,}\b", text.lower())
+    stopwords = {
+        "những", "chúng", "người", "trong", "được", "không", "nhiều", "thông",
+        "trình", "trường", "thời", "chính", "thực", "phần", "pháp", "điểm",
+        "theo", "khác", "dưới", "trên", "giữa", "hiện", "hoặc", "cũng", "đang",
+    }
+    word_freq: Dict[str, int] = {}
+    for w in words:
+        if w not in stopwords:
+            word_freq[w] = word_freq.get(w, 0) + 1
+    return sorted(word_freq.keys(), key=lambda x: word_freq[x], reverse=True)[:limit]
+
+
+def iter_fast_chunks(
+    text: str,
+    chunk_size: Optional[int] = None,
+    chunk_overlap: Optional[int] = None,
+) -> Iterator[str]:
+    """Lazily splits text on paragraph/line/word boundaries without embedding API calls."""
+    cleaned = text.strip()
+    if not cleaned:
+        return
+
+    size = max(1, chunk_size if chunk_size is not None else Config.SUMMARY_CHUNK_SIZE)
+    raw_overlap = chunk_overlap if chunk_overlap is not None else Config.SUMMARY_CHUNK_OVERLAP
+    overlap = max(0, min(raw_overlap, size - 1)) if size > 1 else 0
+
+    total_len = len(cleaned)
+    start = 0
+
+    while start < total_len:
+        if total_len - start <= size:
+            tail = cleaned[start:].strip()
+            if tail:
+                yield tail
+            break
+
+        window_end = start + size
+        min_break = start + (size // 2)
+
+        cut_pos = -1
+        for sep in ("\n\n", "\n", " "):
+            pos = cleaned.rfind(sep, min_break, window_end)
+            if pos != -1:
+                cut_pos = pos + len(sep) if sep != " " else pos
+                break
+
+        if cut_pos <= start:
+            cut_pos = window_end
+
+        chunk = cleaned[start:cut_pos].strip()
+        if chunk:
+            yield chunk
+
+        next_start = max(cut_pos - overlap, start + 1)
+        if next_start <= start:
+            next_start = start + 1
+        start = next_start
+
+
+def build_quick_profile(
+    text: str,
+    file_name: str = "document",
+    pages: Optional[List[Dict[str, Any]]] = None,
+) -> DocumentProfile:
+    """Builds a lightweight DocumentProfile locally without SemanticChunker or API calls."""
+    cleaned = text.strip()
+    top_keywords = _extract_top_keywords(cleaned)
+
+    snippets: List[str] = []
+    if pages:
+        for p in pages[:3]:
+            p_text = str(p.get("text", "")).strip()
+            if p_text:
+                snippets.append(p_text[:80] + "...")
+    if not snippets and cleaned:
+        for ch in iter_fast_chunks(cleaned):
+            snippets.append(ch[:80].strip() + "...")
+            if len(snippets) >= 3:
+                break
+
+    if pages:
+        estimated_chunks = len(pages)
+    else:
+        c_size = max(1, Config.SUMMARY_CHUNK_SIZE)
+        estimated_chunks = max(1, (len(cleaned) + c_size - 1) // c_size) if cleaned else 0
+
+    return DocumentProfile(
+        file_name=file_name,
+        total_chars=len(text),
+        total_chunks=estimated_chunks,
+        keywords=top_keywords,
+        sample_topics=snippets,
+    )
 
 
 # Aliases for backward compatibility
