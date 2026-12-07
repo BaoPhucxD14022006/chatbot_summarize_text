@@ -69,7 +69,7 @@ class TargetedReviser:
             return (
                 f"{body}\n\n"
                 f"---\n"
-                f"⚠️ *Lưu ý xác thực: Một số chi tiết chưa có đủ bằng chứng xác thực trong tài liệu "
+                f"*Lưu ý xác thực: Một số chi tiết chưa có đủ bằng chứng xác thực trong tài liệu "
                 f"nên đã được lược bỏ để đảm bảo độ chính xác tuyệt đối.*"
             )
 

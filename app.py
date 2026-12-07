@@ -14,6 +14,7 @@ from config import AgentConfig, Config, STYLE_PATH
 from src.ai_service import NvidiaLLMService
 from src.database import HistoryChat, HistoryChatDatabase
 from src.document_processor import DocumentChunker, DocumentExtractor, DocumentProfile
+from src.ocr_service import VisionOCRService
 from src.vector_service import VectorDatabase
 
 # ==============================================================================
@@ -21,7 +22,6 @@ from src.vector_service import VectorDatabase
 # ==============================================================================
 st.set_page_config(
     page_title="Agentic RAG & Document AI",
-    page_icon="🤖",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -89,10 +89,10 @@ def load_session_messages(session_id: str) -> None:
 # Sidebar Components
 # ==============================================================================
 with st.sidebar:
-    st.markdown("### 💬 Trò Chuyện")
+    st.markdown("### Trò Chuyện")
 
     # + New Chat Button
-    if st.button("＋ Cuộc trò chuyện mới", use_container_width=True, type="primary"):
+    if st.button("+ Cuộc trò chuyện mới", use_container_width=True, type="primary"):
         st.session_state.session_id = f"session_{uuid.uuid4().hex[:10]}"
         st.session_state.messages = []
         st.session_state.pending_prompt = None
@@ -101,18 +101,31 @@ with st.sidebar:
     st.markdown("---")
 
     # Document Management Section
-    st.markdown("### 📄 Quản Lý Tài Liệu")
+    st.markdown("### Quản Lý Tài Liệu")
     uploaded_file = st.file_uploader(
         "Kéo thả hoặc chọn tệp (.pdf, .docx, .txt, .md)",
         type=["pdf", "docx", "txt", "md"],
-        help="Hỗ trợ trích xuất văn bản từ tài liệu PDF, Word và Text.",
+        help="Hỗ trợ trích xuất văn bản từ tài liệu PDF (gồm cả PDF scan), Word và Text.",
+    )
+    enable_ocr = st.checkbox(
+        "Tự động OCR cho PDF scan",
+        value=True,
+        help="Tự động nhận diện trang PDF dạng ảnh scan và trích xuất bằng Vision OCR.",
+    )
+    force_ocr = st.checkbox(
+        "Ép OCR toàn bộ trang PDF",
+        value=False,
+        help="Dùng khi PDF bị lỗi font tiếng Việt hoặc chứa nhiều bảng biểu phức tạp.",
     )
 
     if uploaded_file is not None:
-        if (
-            st.session_state.doc_info is None
-            or st.session_state.doc_info.get("name") != uploaded_file.name
-        ):
+        doc_cache_key = (uploaded_file.name, enable_ocr, force_ocr)
+        current_key = (
+            st.session_state.doc_info.get("cache_key")
+            if st.session_state.doc_info
+            else None
+        )
+        if st.session_state.doc_info is None or current_key != doc_cache_key:
             # Extract document content
             file_suffix = Path(uploaded_file.name).suffix
             with tempfile.NamedTemporaryFile(
@@ -121,11 +134,28 @@ with st.sidebar:
                 tmp_file.write(uploaded_file.getvalue())
                 tmp_path = Path(tmp_file.name)
 
+            ocr_progress_slot = st.empty()
+
+            def _handle_ocr_progress(done: int, total: int, page_res: Any) -> None:
+                ocr_progress_slot.info(
+                    f"Đang OCR trang scan {done}/{total} (Trang {page_res.page})..."
+                )
+
             try:
                 with st.spinner("Đang trích xuất nội dung và phân tích hồ sơ tài liệu..."):
-                    extractor = DocumentExtractor(tmp_path)
+                    ocr_svc = VisionOCRService(
+                        api_key=st.session_state.api_key or Config.NVIDIA_API_KEY
+                    )
+                    extractor = DocumentExtractor(
+                        tmp_path,
+                        enable_ocr=enable_ocr,
+                        force_ocr=force_ocr,
+                        ocr_service=ocr_svc,
+                        on_ocr_progress=_handle_ocr_progress,
+                    )
                     extracted_text = extractor.extract()
                     pages = extractor.extract_pages()
+                    ocr_progress_slot.empty()
 
                     # Chunk and generate profile
                     chunker = DocumentChunker(extracted_text)
@@ -136,16 +166,19 @@ with st.sidebar:
 
                     st.session_state.doc_info = {
                         "name": uploaded_file.name,
+                        "cache_key": doc_cache_key,
                         "size": f"{uploaded_file.size / 1024:.1f} KB",
                         "char_count": len(extracted_text),
                         "text": extracted_text,
                         "chunks": [dc.content for dc in doc_chunks],
                         "doc_chunks": doc_chunks,
                         "profile": doc_profile,
+                        "extraction_stats": extractor.extraction_stats,
                     }
                     st.session_state.is_indexed = False
-                    st.toast(f"Đã đọc file: {uploaded_file.name}", icon="✅")
+                    st.toast(f"Đã đọc file: {uploaded_file.name}")
             except Exception as e:
+                ocr_progress_slot.empty()
                 st.error(f"Lỗi khi đọc file: {e}")
             finally:
                 if tmp_path.exists():
@@ -154,16 +187,24 @@ with st.sidebar:
         # Display Document Info Card
         doc = st.session_state.doc_info
         if doc and doc.get("text"):
+            stats = doc.get("extraction_stats") or {}
+            ocr_pages = stats.get("ocr_pages", 0)
+            total_pages = stats.get("total_pages", 0)
+            ocr_badge = (
+                f" | OCR: `{ocr_pages}/{total_pages} trang`"
+                if ocr_pages > 0
+                else ""
+            )
             st.success(
                 f"**{doc['name']}**  \n"
-                f"Kích thước: `{doc['size']}` | Ký tự: `{doc['char_count']:,}` | Đoạn: `{len(doc.get('chunks', []))}`"
+                f"Kích thước: `{doc['size']}` | Ký tự: `{doc['char_count']:,}` | Đoạn: `{len(doc.get('chunks', []))}`{ocr_badge}"
             )
 
             col1, col2 = st.columns(2)
 
             # Button 1: Quick Summarization
             with col1:
-                if st.button("⚡ Tóm tắt", use_container_width=True):
+                if st.button("Tóm tắt", use_container_width=True):
                     with st.spinner("Đang phân đoạn và tóm tắt đa tầng..."):
                         try:
                             chunks = doc.get("chunks", [])
@@ -176,7 +217,7 @@ with st.sidebar:
 
                             # Save to chat history
                             summary_msg = (
-                                f"### 📑 Bản Tóm Tắt Toàn Cục: `{doc['name']}`\n\n"
+                                f"### Bản Tóm Tắt Toàn Cục: `{doc['name']}`\n\n"
                                 f"{summary}\n\n"
                                 f"---\n*Tổng số đoạn phân tích: {len(chunks)} chunks*"
                             )
@@ -197,7 +238,7 @@ with st.sidebar:
 
             # Button 2: Index to Qdrant & BM25
             with col2:
-                btn_label = "✅ Đã nạp" if st.session_state.is_indexed else "🔍 Nạp RAG"
+                btn_label = "Đã nạp" if st.session_state.is_indexed else "Nạp RAG"
                 if st.button(
                     btn_label,
                     use_container_width=True,
@@ -220,7 +261,7 @@ with st.sidebar:
                             ]
                             vdb.add_documents(langchain_docs)
                             st.session_state.is_indexed = True
-                            st.toast("Đã lập chỉ mục Hybrid Search thành công!", icon="🎯")
+                            st.toast("Đã lập chỉ mục Hybrid Search thành công!")
                             st.rerun()
                         except Exception as err:
                             st.error(f"Lỗi nạp vector: {err}")
@@ -228,12 +269,12 @@ with st.sidebar:
     st.markdown("---")
 
     # History Sessions List
-    st.markdown("### 🕒 Lịch Sử Phiên Chat")
+    st.markdown("### Lịch Sử Phiên Chat")
     past_sessions = db.get_all_sessions()
     if past_sessions:
         for s in past_sessions[:8]:
             is_active = s["session_id"] == st.session_state.session_id
-            label = f"{'🟢 ' if is_active else '💬 '}{s['title']}"
+            label = f"{'[Đang mở] ' if is_active else ''}{s['title']}"
             if st.button(label, key=f"sess_{s['session_id']}", use_container_width=True):
                 load_session_messages(s["session_id"])
                 st.rerun()
@@ -241,7 +282,7 @@ with st.sidebar:
         st.caption("Chưa có phiên hội thoại nào được lưu.")
 
     # Settings Accordion
-    with st.expander("⚙️ Cài đặt Agent & Mô hình", expanded=False):
+    with st.expander("Cài đặt Agent & Mô hình", expanded=False):
         selected_model = st.selectbox(
             "Mô hình AI mặc định:",
             options=Config.AVAILABLE_CHAT_MODELS,
@@ -264,7 +305,7 @@ with st.sidebar:
 
         # Multi-Agent Subagent Configuration (Anti-Bias Architecture)
         st.markdown("---")
-        st.markdown("#### 🤖 Cấu Hình Subagents & Gates (Chống Bias)")
+        st.markdown("#### Cấu Hình Subagents & Gates (Chống Bias)")
         st.caption(
             "Mỗi task và gate được vận hành bởi một Subagent độc lập. "
             "Để triệt tiêu hiện tượng tự thiên vị (Self-Preference Bias), "
@@ -275,42 +316,42 @@ with st.sidebar:
             return opts.index(current) if current in opts else 0
 
         sub_router = st.selectbox(
-            "🚦 Task 1: Router Subagent",
+            "Task 1: Router Subagent",
             options=Config.AVAILABLE_CHAT_MODELS,
             index=_model_idx(st.session_state.subagent_models.get("router", AgentConfig.ROUTER_MODEL), Config.AVAILABLE_CHAT_MODELS),
             help="Phân loại ý định người dùng và lọc ngoài phạm vi.",
             key="sub_router_select",
         )
         sub_rewriter = st.selectbox(
-            "✍️ Task 2: Rewriter Subagent",
+            "Task 2: Rewriter Subagent",
             options=Config.AVAILABLE_CHAT_MODELS,
             index=_model_idx(st.session_state.subagent_models.get("rewriter", AgentConfig.REWRITER_MODEL), Config.AVAILABLE_CHAT_MODELS),
             help="Tái cấu trúc câu hỏi độc lập và mở rộng từ khóa tìm kiếm BM25.",
             key="sub_rewriter_select",
         )
         sub_gate1 = st.selectbox(
-            "🛡️ Gate 1: Evidence Grader Subagent",
+            "Gate 1: Evidence Grader Subagent",
             options=Config.AVAILABLE_CHAT_MODELS,
             index=_model_idx(st.session_state.subagent_models.get("gate1", AgentConfig.GATE1_MODEL), Config.AVAILABLE_CHAT_MODELS),
             help="Đánh giá bằng chứng ngữ cảnh trước khi sinh câu trả lời.",
             key="sub_gate1_select",
         )
         sub_generator = st.selectbox(
-            "📝 Task 3: Generator Subagent",
+            "Task 3: Generator Subagent",
             options=Config.AVAILABLE_CHAT_MODELS,
             index=_model_idx(st.session_state.subagent_models.get("generator", AgentConfig.GENERATOR_MODEL), Config.AVAILABLE_CHAT_MODELS),
             help="Tổng hợp câu trả lời bám sát ngữ cảnh kèm trích dẫn [C1], [C2].",
             key="sub_generator_select",
         )
         sub_gate2 = st.selectbox(
-            "⚖️ Gate 2: Verifier Subagent (Thẩm định độc lập)",
+            "Gate 2: Verifier Subagent (Thẩm định độc lập)",
             options=Config.AVAILABLE_CHAT_MODELS,
             index=_model_idx(st.session_state.subagent_models.get("gate2", AgentConfig.GATE2_MODEL), Config.AVAILABLE_CHAT_MODELS),
             help="Kiểm định 4 tiêu chí: Faithfulness, Relevance, Consistency, Citation.",
             key="sub_gate2_select",
         )
         sub_reviser = st.selectbox(
-            "🔧 Task 4: Reviser Subagent",
+            "Task 4: Reviser Subagent",
             options=Config.AVAILABLE_CHAT_MODELS,
             index=_model_idx(st.session_state.subagent_models.get("reviser", AgentConfig.REVISER_MODEL), Config.AVAILABLE_CHAT_MODELS),
             help="Hiệu đính bản nháp theo đúng danh sách lỗi từ Gate 2.",
@@ -328,9 +369,9 @@ with st.sidebar:
 
         # Bias Warning / Success Badge
         if sub_gate2 == sub_generator:
-            st.warning("⚠️ **Cảnh báo Bias:** Gate 2 đang dùng chung mô hình với Generator! Hãy chọn mô hình khác họ (ví dụ Poolside vs Nemotron) để loại bỏ hoàn toàn Self-Preference Bias.")
+            st.warning("**Cảnh báo Bias:** Gate 2 đang dùng chung mô hình với Generator! Hãy chọn mô hình khác họ (ví dụ Poolside vs Nemotron) để loại bỏ hoàn toàn Self-Preference Bias.")
         else:
-            st.success(f"🛡️ **Anti-Bias Active:** Gate 2 (`{sub_gate2.split('/')[-1]}`) độc lập với Generator (`{sub_generator.split('/')[-1]}`).")
+            st.success(f"**Anti-Bias Active:** Gate 2 (`{sub_gate2.split('/')[-1]}`) độc lập với Generator (`{sub_generator.split('/')[-1]}`).")
 
         st.markdown("---")
         # Pipeline Tuning
@@ -342,10 +383,10 @@ with st.sidebar:
         )
 
         # Reset Database
-        if st.button("🗑️ Xóa sạch lịch sử hội thoại", use_container_width=True):
+        if st.button("Xóa sạch lịch sử hội thoại", use_container_width=True):
             db.clear_all()
             st.session_state.messages = []
-            st.toast("Đã xóa toàn bộ lịch sử trò chuyện!", icon="🧹")
+            st.toast("Đã xóa toàn bộ lịch sử trò chuyện!")
             st.rerun()
 
 
@@ -359,31 +400,31 @@ with top_col1:
     if st.session_state.doc_info and st.session_state.is_indexed:
         st.markdown(
             f"<div class='doc-badge doc-badge-active'>"
-            f"🟢 <b>Agentic RAG Sẵn sàng:</b> {st.session_state.doc_info['name']}"
+            f"<b>Agentic RAG Sẵn sàng:</b> {st.session_state.doc_info['name']}"
             f"</div>",
             unsafe_allow_html=True,
         )
     elif st.session_state.doc_info:
         st.markdown(
             f"<div class='doc-badge doc-badge-inactive'>"
-            f"📄 <b>Đã nạp văn bản:</b> {st.session_state.doc_info['name']} (Chưa nạp chỉ mục RAG)"
+            f"<b>Đã nạp văn bản:</b> {st.session_state.doc_info['name']} (Chưa nạp chỉ mục RAG)"
             f"</div>",
             unsafe_allow_html=True,
         )
     else:
         st.markdown(
-            "<div class='doc-badge doc-badge-inactive'>⚪ Chưa nạp tài liệu</div>",
+            "<div class='doc-badge doc-badge-inactive'>Chưa nạp tài liệu</div>",
             unsafe_allow_html=True,
         )
 with top_col2:
-    st.caption(f"🤖 `{st.session_state.active_model.split('/')[-1]}`")
+    st.caption(f"Model: `{st.session_state.active_model.split('/')[-1]}`")
 
 # Empty State: ChatGPT Hero & Prompt Cards
 if not st.session_state.messages:
     st.markdown(
         """
         <div class="hero-container">
-            <div class="hero-avatar">🤖</div>
+            <div class="hero-avatar">AI</div>
             <div class="hero-title">Tôi có thể giúp gì cho bạn hôm nay?</div>
             <div class="hero-subtitle">
                 Hệ thống Agentic RAG thông minh với cơ chế tự kiểm tra bằng chứng (Gate 1) và thẩm định độ chính xác 4 tiêu chí (Gate 2).
@@ -397,14 +438,14 @@ if not st.session_state.messages:
     c1, c2 = st.columns(2)
     with c1:
         if st.button(
-            "📄 Tóm tắt toàn bộ tài liệu\n\nTổng hợp các luận điểm và ý chính cốt lõi nhất.",
+            "Tóm tắt toàn bộ tài liệu\n\nTổng hợp các luận điểm và ý chính cốt lõi nhất.",
             use_container_width=True,
         ):
             st.session_state.pending_prompt = "Hãy tóm tắt ngắn gọn các nội dung cốt lõi nhất trong tài liệu này."
             st.rerun()
 
         if st.button(
-            "🔍 Trích xuất các số liệu & mốc thời gian\n\nLiệt kê các số liệu thống kê hoặc sự kiện quan trọng.",
+            "Trích xuất các số liệu & mốc thời gian\n\nLiệt kê các số liệu thống kê hoặc sự kiện quan trọng.",
             use_container_width=True,
         ):
             st.session_state.pending_prompt = "Hãy trích xuất tất cả các số liệu, thống kê và mốc thời gian quan trọng trong tài liệu."
@@ -412,14 +453,14 @@ if not st.session_state.messages:
 
     with c2:
         if st.button(
-            "❓ Tài liệu này giải quyết vấn đề gì?\n\nPhân tích mục tiêu và giải pháp được đưa ra.",
+            "Tài liệu này giải quyết vấn đề gì?\n\nPhân tích mục tiêu và giải pháp được đưa ra.",
             use_container_width=True,
         ):
             st.session_state.pending_prompt = "Tài liệu này đề cập đến vấn đề gì và những giải pháp chính là gì?"
             st.rerun()
 
         if st.button(
-            "⚖️ Đánh giá ưu điểm & hạn chế\n\nPhân tích góc nhìn khách quan về nội dung văn bản.",
+            "Đánh giá ưu điểm & hạn chế\n\nPhân tích góc nhìn khách quan về nội dung văn bản.",
             use_container_width=True,
         ):
             st.session_state.pending_prompt = "Hãy đánh giá những ưu điểm và hạn chế được nêu trong tài liệu."
@@ -428,19 +469,18 @@ if not st.session_state.messages:
 # Display Chat Messages
 for msg in st.session_state.messages:
     role = msg.get("role", "assistant")
-    avatar = "👤" if role == "user" else "🤖"
-    with st.chat_message(role, avatar=avatar):
+    with st.chat_message(role):
         # Verification badge
         if msg.get("is_verified"):
-            st.caption("🛡️ *Đã qua kiểm chứng Gate 2: 100% Faithfulness & Trích dẫn chuẩn xác.*")
+            st.caption("*Đã qua kiểm chứng Gate 2: 100% Faithfulness & Trích dẫn chuẩn xác.*")
         elif msg.get("is_partial"):
-            st.caption("⚠️ *Bằng chứng tài liệu chỉ đáp ứng một phần câu hỏi.*")
+            st.caption("*Bằng chứng tài liệu chỉ đáp ứng một phần câu hỏi.*")
 
         st.markdown(msg.get("content", ""))
 
         # Display sources if available
         if msg.get("sources"):
-            with st.expander("📚 Nguồn trích dẫn đối chiếu từ tài liệu", expanded=False):
+            with st.expander("Nguồn trích dẫn đối chiếu từ tài liệu", expanded=False):
                 for idx, src in enumerate(msg["sources"], start=1):
                     source_name = src.get("source", "Tài liệu")
                     chunk_id = src.get("chunk_id", f"C{idx}")
@@ -449,9 +489,9 @@ for msg in st.session_state.messages:
                     st.info(src.get("content", ""))
 
         # Offer download button if message is a full summary
-        if "### 📑 Bản Tóm Tắt" in msg.get("content", ""):
+        if "### Bản Tóm Tắt" in msg.get("content", ""):
             st.download_button(
-                label="📥 Tải xuống bản tóm tắt (.md)",
+                label="Tải xuống bản tóm tắt (.md)",
                 data=msg.get("content", ""),
                 file_name="tom_tat_tai_lieu.md",
                 mime="text/markdown",
@@ -472,7 +512,7 @@ if st.session_state.pending_prompt:
 if user_prompt:
     # 1. Render and Save User Message
     st.session_state.messages.append({"role": "user", "content": user_prompt})
-    with st.chat_message("user", avatar="👤"):
+    with st.chat_message("user"):
         st.markdown(user_prompt)
 
     db.insert_history(
@@ -485,7 +525,7 @@ if user_prompt:
     )
 
     # 2. Execute Agentic Pipeline
-    with st.chat_message("assistant", avatar="🤖"):
+    with st.chat_message("assistant"):
         try:
             ai_service = NvidiaLLMService(
                 api_key=st.session_state.api_key,
@@ -500,18 +540,18 @@ if user_prompt:
             )
 
             # Agent Reasoning Status Container
-            status_box = st.status("🧠 Agent đang phân tích & lập kế hoạch...", expanded=True)
+            status_box = st.status("Agent đang phân tích & lập kế hoạch...", expanded=True)
 
             def trace_callback(log_item) -> None:
                 icon_map = {
-                    "running": "⏳",
-                    "success": "✅",
-                    "warning": "⚠️",
-                    "retry": "🔄",
-                    "failed": "❌",
+                    "running": "[...]",
+                    "success": "[OK]",
+                    "warning": "[WARN]",
+                    "retry": "[RETRY]",
+                    "failed": "[FAIL]",
                 }
                 status_box.write(
-                    f"{icon_map.get(log_item.status, '🔹')} **{log_item.step_name}**: {log_item.summary}"
+                    f"{icon_map.get(log_item.status, '[*]')} **{log_item.step_name}**: {log_item.summary}"
                 )
 
             # Run full Agent State Machine
@@ -526,7 +566,7 @@ if user_prompt:
             )
 
             status_box.update(
-                label="✅ Hoàn thành phân tích & kiểm chứng!",
+                label="Hoàn thành phân tích & kiểm chứng!",
                 state="complete",
                 expanded=False,
             )
@@ -538,7 +578,7 @@ if user_prompt:
                         st.session_state.doc_info.get("chunks", [])
                     )
                     answer_text = (
-                        f"### 📑 Bản Tóm Tắt Toàn Cục: `{st.session_state.doc_info['name']}`\n\n"
+                        f"### Bản Tóm Tắt Toàn Cục: `{st.session_state.doc_info['name']}`\n\n"
                         f"{summary_text}"
                     )
                     sources = []
@@ -567,13 +607,13 @@ if user_prompt:
 
             # Verification Badge
             if is_verified:
-                st.caption("🛡️ *Đã qua kiểm chứng Gate 2: 100% Faithfulness & Trích dẫn chuẩn xác.*")
+                st.caption("*Đã qua kiểm chứng Gate 2: 100% Faithfulness & Trích dẫn chuẩn xác.*")
             elif agent_state.is_partial_evidence:
-                st.caption("⚠️ *Bằng chứng tài liệu chỉ đáp ứng một phần câu hỏi.*")
+                st.caption("*Bằng chứng tài liệu chỉ đáp ứng một phần câu hỏi.*")
 
             # Display Sources Dropdown
             if sources:
-                with st.expander("📚 Nguồn trích dẫn đối chiếu từ tài liệu", expanded=False):
+                with st.expander("Nguồn trích dẫn đối chiếu từ tài liệu", expanded=False):
                     for idx, src in enumerate(sources, start=1):
                         st.markdown(
                             f"**[{src['chunk_id']}]** *(Nguồn: `{src['source']}`, trang {src['page']})*:"
@@ -599,8 +639,8 @@ if user_prompt:
 
         except Exception as api_err:
             error_msg = (
-                f"⚠️ **Đã xảy ra sự cố trong quá trình xử lý Agent:** {api_err}\n\n"
-                f"*Gợi ý:* Hãy kiểm tra lại `NVIDIA_API_KEY` hoặc chọn mô hình khác trong mục **⚙️ Cài đặt & Mô hình** ở thanh bên trái."
+                f"**Đã xảy ra sự cố trong quá trình xử lý Agent:** {api_err}\n\n"
+                f"*Gợi ý:* Hãy kiểm tra lại `NVIDIA_API_KEY` hoặc chọn mô hình khác trong mục **Cài đặt Agent & Mô hình** ở thanh bên trái."
             )
             st.error(error_msg)
 

@@ -1,4 +1,4 @@
-# 📋 KẾ HOẠCH TRIỂN KHAI AGENTIC RAG CHATBOT (CRAG + SELF-RAG PIPELINE)
+# KẾ HOẠCH TRIỂN KHAI AGENTIC RAG CHATBOT (CRAG + SELF-RAG PIPELINE)
 
 Tài liệu này mô tả chi tiết kiến trúc, các cải tiến kỹ thuật và lộ trình nâng cấp hệ thống **Chatbot Tóm Tắt & Hỏi Đáp Tài Liệu** hiện tại thành một **Agentic RAG Chatbot** có khả năng tự định tuyến (Routing), tự sửa truy vấn (Corrective Retrieval - Gate 1) và tự kiểm chứng/hiệu đính câu trả lời đa tiêu chí (Self-Verification & Revision - Gate 2).
 
@@ -10,7 +10,7 @@ Bên cạnh luồng 7 bước cốt lõi bạn đã đề xuất, kế hoạch b
 
 ```mermaid
 flowchart TD
-    Q(["🗣️ User Query + Chat History"]) --> R["[1] Intent Router & Guardrails"]
+    Q(["User Query + Chat History"]) --> R["[1] Intent Router & Guardrails"]
 
     R -- "chitchat / meta" --> R_CHAT["Trả lời trực tiếp thân thiện"]
     R -- "ngoài phạm vi / unsafe" --> R_REJECT["Từ chối lịch sự theo phạm vi"]
@@ -25,18 +25,18 @@ flowchart TD
     G1 -- "INSUFFICIENT / PARTIAL<br/>(attempt < max_retries = 2)" --> FB1["Xác định khía cạnh còn thiếu<br/>(missing_aspects)"]
     FB1 --> RW
 
-    G1 -- "INSUFFICIENT<br/>(đã hết lượt retry)" --> NO_INFO["❌ Trả lời: 'Tài liệu không có thông tin này'"]
+    G1 -- "INSUFFICIENT<br/>(đã hết lượt retry)" --> NO_INFO["Trả lời: 'Tài liệu không có thông tin này'"]
 
     G1 -- "SUFFICIENT<br/>(hoặc PARTIAL khi hết retry)" --> GEN["[5] Constrained Generator<br/>(Bám sát Context + Inline Citation [C1], [C2])"]
 
     GEN --> G2{"[6] GATE 2: Multi-Aspect Verifier<br/>1. Faithfulness (Claim-level)<br/>2. Answer Relevance<br/>3. Consistency (History & Context)<br/>4. Citation Accuracy"}
 
-    G2 -- "Đạt tất cả ngưỡng" --> FINAL(["✅ Trả lời người dùng + Hiển thị nguồn & Trace"])
+    G2 -- "Đạt tất cả ngưỡng" --> FINAL(["Trả lời người dùng + Hiển thị nguồn & Trace"])
 
     G2 -- "Không đạt<br/>(loop < N = 2)" --> REV["[7] Targeted Reviser<br/>(Nhận danh sách Claim lỗi + Feedback cụ thể)"]
     REV --> G2
 
-    G2 -- "Hết N vòng vẫn còn lỗi" --> FALLBACK["⚠️ Safe Fallback:<br/>Giữ phần claim đã xác thực + Nêu rõ phần chưa xác nhận<br/>(hoặc từ chối nếu không có claim nào đạt)"]
+    G2 -- "Hết N vòng vẫn còn lỗi" --> FALLBACK["Safe Fallback:<br/>Giữ phần claim đã xác thực + Nêu rõ phần chưa xác nhận<br/>(hoặc từ chối nếu không có claim nào đạt)"]
 ```
 
 ---
@@ -257,7 +257,7 @@ Kiểm chứng bản nháp `draft_answer` qua **2 tầng kiểm tra nghiêm ng�
   * **Trường hợp A**: Có ít nhất 1 mệnh đề đạt `SUPPORTED` trong `claims_audit`:
     * Tổng hợp câu trả lời **chỉ từ các mệnh đề đã đạt `SUPPORTED`** (kèm trích dẫn đúng).
     * Thêm phần ghi chú rõ ràng ở cuối:
-      > ⚠️ **Lưu ý xác thực:** Một số chi tiết liên quan đến *[nội dung chưa xác nhận]* chưa có đủ bằng chứng nhất quán trong tài liệu nên đã được lược bỏ để đảm bảo tính chính xác.
+      > **Lưu ý xác thực:** Một số chi tiết liên quan đến *[nội dung chưa xác nhận]* chưa có đủ bằng chứng nhất quán trong tài liệu nên đã được lược bỏ để đảm bảo tính chính xác.
   * **Trường hợp B**: Không có mệnh đề nào đạt `SUPPORTED`:
     * Từ chối an toàn: *"Tài liệu hiện tại không cung cấp đủ thông tin xác thực để trả lời chính xác câu hỏi này."*
 
@@ -347,7 +347,7 @@ class AgentConfig:
 1. Tạo `src/agent/orchestrator.py` kết nối toàn bộ các bước từ `[1]` đến `[7]`, hỗ trợ callback đẩy trạng thái thời gian thực lên giao diện.
 2. Cập nhật [`app.py`](file:///d:/Projects/Chatbot%20Summary%20Text/chatbot_summarize_text/app.py):
    - Thêm khung hiển thị **Quá trình suy nghĩ & kiểm chứng của Agent (Reasoning Trace)** ngay trên mỗi câu trả lời.
-   - Hiển thị huy hiệu xác thực (**Verified Badge**: `✅ Đã kiểm chứng 100% Faithfulness | Vòng sửa: 0`) hoặc cảnh báo khi ở chế độ trả lời một phần.
+   - Hiển thị huy hiệu xác thực (**Verified Badge**: `Đã kiểm chứng 100% Faithfulness | Vòng sửa: 0`) hoặc cảnh báo khi ở chế độ trả lời một phần.
    - Cho phép tùy chỉnh số vòng lặp Gate 1 (`max_retries`) và Gate 2 (`max_revisions`) ngay trong Sidebar.
 
 ### Giai đoạn 5: Kiểm thử toàn diện (Unit & Pipeline Tests)

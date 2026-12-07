@@ -50,7 +50,7 @@ class Config:
         "NVIDIA_MODEL_NAME", "nvidia/nemotron-3.5-bolt-e4b"
     )
     NVIDIA_MODEL_EMBEDDING: str = os.getenv(
-        "NVIDIA_MODEL_EMBEDDING", "nvidia/llama-nemotron-embed-vl-1b-v2"
+        "NVIDIA_MODEL_EMBEDDING", "nvidia/nemotron-3.5-embed-1b"
     )
 
     # Preset Model Options for UI (Active NVIDIA NIM Models)
@@ -65,7 +65,8 @@ class Config:
     ]
 
     AVAILABLE_EMBEDDING_MODELS: List[str] = [
-        "nvidia/llama-nemotron-embed-vl-1b-v2",
+        "nvidia/nemotron-3.5-embed-1b",
+        "nvidia/nemotron-3.5-embed-8b",
     ]
 
     # Vector store & Database settings
@@ -78,6 +79,19 @@ class Config:
     CHUNK_BREAKPOINT_THRESHOLD: float = 0.85
     RETRIEVER_K: int = 4
     RETRIEVER_SCORE_THRESHOLD: float = 0.15
+
+    # PDF Scan OCR settings
+    OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "true").lower() == "true"
+    OCR_MODEL_NAME: str = os.getenv(
+        "OCR_MODEL_NAME", "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    )
+    OCR_MIN_TEXT_CHARS: int = int(os.getenv("OCR_MIN_TEXT_CHARS", "50"))
+    OCR_HEADER_TEXT_CHARS: int = int(os.getenv("OCR_HEADER_TEXT_CHARS", "150"))
+    OCR_MIN_IMAGE_COVERAGE: float = float(os.getenv("OCR_MIN_IMAGE_COVERAGE", "0.6"))
+    OCR_DPI: int = int(os.getenv("OCR_DPI", "200"))
+    OCR_MAX_IMAGE_SIDE: int = int(os.getenv("OCR_MAX_IMAGE_SIDE", "2048"))
+    OCR_TIMEOUT_SECONDS: int = int(os.getenv("OCR_TIMEOUT_SECONDS", "60"))
+    OCR_MAX_WORKERS: int = int(os.getenv("OCR_MAX_WORKERS", "3"))
 
 
 class AgentConfig:

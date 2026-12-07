@@ -92,7 +92,7 @@ def run_dry_run(loader: RAGBenchDatasetLoader, dataset_name: str, split: str) ->
         print(f"Kiểm tra F1 chuẩn tắc: {f1_check}")
         print(f"Baseline metrics: {s.baseline_metrics}")
 
-    print("\n✅ DRY RUN THÀNH CÔNG: Dữ liệu RAGBench hợp lệ và sẵn sàng đánh giá!")
+    print("\n[OK] DRY RUN THANH CONG: Du lieu RAGBench hop le va san sang danh gia!")
 
 
 def main() -> None:
@@ -102,16 +102,16 @@ def main() -> None:
 
     available = loader.list_available_datasets()
     if not available:
-        print("❌ LỖI: Không tìm thấy tập dữ liệu RAGBench nào trong thư mục 'evaluation/ragbench'!")
+        print("[ERROR] LOI: Khong tim thay tap du lieu RAGBench nao trong thu muc 'evaluation/ragbench'!")
         sys.exit(1)
 
-    print(f"📁 Các tập dữ liệu RAGBench khả dụng: {', '.join(available)}")
+    print(f"Cac tap du lieu RAGBench kha dung: {', '.join(available)}")
 
     target_datasets = available if args.dataset == "all" else [args.dataset]
 
     for d in target_datasets:
         if d not in available:
-            print(f"❌ LỖI: Tập dữ liệu '{d}' không tồn tại. Vui lòng chọn một trong: {available}")
+            print(f"[ERROR] LOI: Tap du lieu '{d}' khong ton tai. Vui long chon mot trong: {available}")
             sys.exit(1)
 
     if args.dry_run:
@@ -124,7 +124,7 @@ def main() -> None:
 
     for d in target_datasets:
         print(f"\n{'='*70}")
-        print(f"🚀 BẮT ĐẦU ĐÁNH GIÁ RAGBENCH: Tập '{d}' | Split '{args.split}'")
+        print(f"BAT DAU DANH GIA RAGBENCH: Tap '{d}' | Split '{args.split}'")
         limit_val = None if args.num_samples <= 0 else args.num_samples
         print(f"Số mẫu kiểm thử: {'Toàn bộ' if limit_val is None else limit_val} (Seed: {args.seed})")
         print(f"{'='*70}")
@@ -137,7 +137,7 @@ def main() -> None:
         )
 
         def progress_callback(idx: int, total: int, result) -> None:
-            icon = "✅" if result.is_verified else "⚠️"
+            icon = "[PASS]" if result.is_verified else "[WARN]"
             print(
                 f"[{idx}/{total}] {icon} ID: {result.sample_id[:8]} | "
                 f"Gate 1: {result.gate1_status} | "
@@ -155,7 +155,7 @@ def main() -> None:
         saved_files = evaluator.save_results(summary=summary, output_dir=output_path)
 
         print(f"\n{'-'*70}")
-        print(f"📊 KẾT QUẢ TỔNG KẾT: {d.upper()}")
+        print(f"KET QUA TONG KET: {d.upper()}")
         print(f"{'-'*70}")
         print(f"• Số mẫu hoàn thành       : {summary.num_samples} mẫu (Tổng thời gian: {total_time:.1f}s)")
         print(f"• Tỷ lệ đạt chuẩn Gate 2  : {summary.verified_rate:.1%}")
@@ -166,7 +166,7 @@ def main() -> None:
         print(f"• Gate 1 đủ bằng chứng    : {summary.gate1_sufficient_rate:.1%}")
         print(f"• Thời gian trung bình    : {summary.avg_latency_seconds:.2f}s / query")
         print(f"{'-'*70}")
-        print(f"💾 Báo cáo đã được lưu tại:")
+        print("Bao cao da duoc luu tai:")
         print(f"  - Markdown Report: {saved_files['report']}")
         print(f"  - Results CSV    : {saved_files['csv']}")
         print(f"  - Summary JSON   : {saved_files['json']}")

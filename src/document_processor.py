@@ -3,12 +3,18 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 import docx
 from pypdf import PdfReader
 from langchain_experimental.text_splitter import SemanticChunker
 from langchain_nvidia_ai_endpoints import NVIDIAEmbeddings
 from config import Config
+from src.ocr_service import OCRPageResult, VisionOCRService
+
+try:
+    import pymupdf as fitz
+except ImportError:  # pragma: no cover
+    fitz = None  # type: ignore[assignment]
 
 
 @dataclass
@@ -54,17 +60,33 @@ class DocumentExtractor:
 
     SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
 
-    def __init__(self, file_path: Union[str, Path]) -> None:
+    def __init__(
+        self,
+        file_path: Union[str, Path],
+        enable_ocr: bool = Config.OCR_ENABLED,
+        force_ocr: bool = False,
+        ocr_service: Optional[VisionOCRService] = None,
+        on_ocr_progress: Optional[Callable[[int, int, OCRPageResult], None]] = None,
+    ) -> None:
         """Initializes DocumentExtractor.
 
         Args:
             file_path: Path to the target document.
+            enable_ocr: Whether to automatically run Vision OCR on detected scanned PDF pages.
+            force_ocr: Whether to force Vision OCR on all PDF pages regardless of selectable text.
+            ocr_service: Optional VisionOCRService instance (for custom config or mocking).
+            on_ocr_progress: Optional callback invoked as each OCR page completes.
         """
         self.file_path = Path(file_path).resolve()
         self.file_name = self.file_path.name
         self.file_extension = self.file_path.suffix.lower()
+        self.enable_ocr = enable_ocr
+        self.force_ocr = force_ocr
+        self.ocr_service = ocr_service
+        self.on_ocr_progress = on_ocr_progress
         self.text: str = ""
         self.pages: List[Dict[str, Any]] = []
+        self.extraction_stats: Dict[str, Any] = {}
 
         if not self.file_path.exists():
             raise FileNotFoundError(f"Tệp không tồn tại: {self.file_path}")
@@ -75,8 +97,8 @@ class DocumentExtractor:
                 f"Định dạng file '{self.file_extension}' không được hỗ trợ. Chỉ hỗ trợ: {supported}"
             )
 
-    def _read_pdf(self) -> str:
-        """Extracts text per page from PDF."""
+    def _read_pdf_with_pypdf(self) -> str:
+        """Fallback pure-text PDF extraction using pypdf when PyMuPDF is unavailable."""
         reader = PdfReader(str(self.file_path))
         pages_text: List[str] = []
         self.pages = []
@@ -86,8 +108,102 @@ class DocumentExtractor:
             if content and content.strip():
                 clean_content = content.strip()
                 pages_text.append(clean_content)
-                self.pages.append({"page": index, "text": clean_content})
+                self.pages.append({"page": index, "text": clean_content, "method": "native_text"})
 
+        total_pages = len(reader.pages)
+        self.extraction_stats = {
+            "total_pages": total_pages,
+            "native_pages": len(self.pages),
+            "ocr_pages": 0,
+            "failed_ocr_pages": 0,
+            "ocr_model": None,
+        }
+        return "\n\n".join(pages_text)
+
+    def _read_pdf(self) -> str:
+        """Extracts text per page from PDF using hybrid native text + Vision OCR for scanned pages."""
+        if fitz is None:
+            return self._read_pdf_with_pypdf()
+
+        native_texts: Dict[int, str] = {}
+        ocr_needed_pages: List[int] = []
+        total_pages = 0
+
+        # Pass 1: inspect native text and embedded image coverage per page
+        with fitz.open(str(self.file_path)) as doc:
+            total_pages = len(doc)
+            for index, page in enumerate(doc, start=1):
+                raw_text = (page.get_text("text") or "").strip()
+                native_texts[index] = raw_text
+                page_area, image_area, has_images = VisionOCRService.compute_page_image_stats(page)
+                if self.force_ocr or (
+                    self.enable_ocr
+                    and VisionOCRService.is_scanned_page(
+                        raw_text, page_area, image_area, has_images
+                    )
+                ):
+                    ocr_needed_pages.append(index)
+
+        # Pass 2: run Vision OCR on detected scanned pages
+        ocr_results: Dict[int, OCRPageResult] = {}
+        active_ocr_service: Optional[VisionOCRService] = None
+        if ocr_needed_pages:
+            active_ocr_service = self.ocr_service or VisionOCRService()
+            ocr_results = active_ocr_service.ocr_pdf_pages(
+                pdf_path=self.file_path,
+                page_numbers=ocr_needed_pages,
+                on_progress=self.on_ocr_progress,
+            )
+
+        # Merge pages in 1..N order
+        pages_text: List[str] = []
+        self.pages = []
+        native_count = 0
+        ocr_count = 0
+        failed_ocr_count = 0
+
+        for page_num in range(1, total_pages + 1):
+            native_content = native_texts.get(page_num, "")
+            if page_num in ocr_results:
+                ocr_res = ocr_results[page_num]
+                if ocr_res.method != "failed" and ocr_res.text.strip():
+                    clean_content = ocr_res.text.strip()
+                    pages_text.append(clean_content)
+                    self.pages.append({
+                        "page": page_num,
+                        "text": clean_content,
+                        "method": ocr_res.method,
+                    })
+                    ocr_count += 1
+                    continue
+
+                if ocr_res.method == "failed":
+                    failed_ocr_count += 1
+                # Fallback to native text if OCR failed or produced empty string
+                if native_content:
+                    pages_text.append(native_content)
+                    self.pages.append({
+                        "page": page_num,
+                        "text": native_content,
+                        "method": "native_text",
+                    })
+                    native_count += 1
+            elif native_content:
+                pages_text.append(native_content)
+                self.pages.append({
+                    "page": page_num,
+                    "text": native_content,
+                    "method": "native_text",
+                })
+                native_count += 1
+
+        self.extraction_stats = {
+            "total_pages": total_pages,
+            "native_pages": native_count,
+            "ocr_pages": ocr_count,
+            "failed_ocr_pages": failed_ocr_count,
+            "ocr_model": active_ocr_service.model_name if active_ocr_service else None,
+        }
         return "\n\n".join(pages_text)
 
     def _read_docx(self) -> str:
@@ -197,6 +313,7 @@ class DocumentChunker:
         for index, chunk_text in enumerate(raw_chunks, start=1):
             chunk_id = f"C{index}"
             page_num = 1
+            extraction_method = "native_text"
 
             # Approximate page mapping if pages list provided
             if pages:
@@ -205,6 +322,7 @@ class DocumentChunker:
                     snippet = chunk_text[:50].strip()
                     if snippet and snippet in p.get("text", ""):
                         page_num = p.get("page", 1)
+                        extraction_method = p.get("method", "native_text")
                         break
 
             doc_chunk = DocumentChunk(
@@ -212,7 +330,12 @@ class DocumentChunker:
                 content=chunk_text,
                 source=source_name,
                 page=page_num,
-                metadata={"source": source_name, "chunk_id": chunk_id, "page": page_num},
+                metadata={
+                    "source": source_name,
+                    "chunk_id": chunk_id,
+                    "page": page_num,
+                    "extraction_method": extraction_method,
+                },
             )
             self.document_chunks.append(doc_chunk)
 

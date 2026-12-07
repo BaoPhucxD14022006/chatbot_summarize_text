@@ -333,7 +333,7 @@ class AgenticRAGEvaluator:
         sub = self.subagent_models
 
         lines = [
-            f"# 📊 Báo Cáo Đánh Giá RAGBench: `{summary.dataset_name}`",
+            f"# Báo Cáo Đánh Giá RAGBench: `{summary.dataset_name}`",
             "",
             f"- **Số lượng mẫu đánh giá:** {summary.num_samples}",
             f"- **Thời gian chạy trung bình:** {summary.avg_latency_seconds:.2f}s / query",
@@ -344,7 +344,7 @@ class AgenticRAGEvaluator:
             "",
             "---",
             "",
-            "## 🎯 Bảng Tổng Hợp Chỉ Số Hiệu Năng",
+            "## Bảng Tổng Hợp Chỉ Số Hiệu Năng",
             "",
             "| Chỉ số Đánh Giá | Agentic RAG (Hệ thống) | Baseline RAGBench | Diễn giải |",
             "| :--- | :---: | :---: | :--- |",
@@ -358,7 +358,7 @@ class AgenticRAGEvaluator:
             "",
             "---",
             "",
-            "## 📝 Chi Tiết Từng Mẫu Kiểm Thử",
+            "## Chi Tiết Từng Mẫu Kiểm Thử",
             "",
             "| ID | Câu hỏi | Gate 1 | Gate 2 | Faithfulness | Relevance | F1 | Trích dẫn |",
             "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -367,7 +367,7 @@ class AgenticRAGEvaluator:
         for r in summary.results[:20]:  # Show up to first 20 in markdown table
             q_snippet = r.question[:45] + "..." if len(r.question) > 45 else r.question
             q_clean = q_snippet.replace("|", "/")
-            status_icon = "✅" if r.is_verified else "⚠️"
+            status_icon = "PASS" if r.is_verified else "WARN"
             lines.append(
                 f"| `{r.sample_id[:8]}` | {q_clean} | `{r.gate1_status}` | {status_icon} | {r.faithfulness_score:.0%} | {r.answer_relevance_score:.0%} | {r.token_f1:.2f} | {r.citation_count} |"
             )
@@ -379,7 +379,7 @@ class AgenticRAGEvaluator:
             "",
             "---",
             "",
-            "## 💡 Nhận Xét & Phân Tích",
+            "## Nhận Xét & Phân Tích",
             "1. **Tính trung thực (Faithfulness)**: Cơ chế Gate 2 kết hợp giữa kiểm tra trích dẫn xác định và LLM Critic độc lập giúp bảo đảm mọi thông tin đều có căn cứ từ tài liệu nguồn.",
             "2. **Khả năng tự hiệu đính (Self-Correction)**: Các câu trả lời chưa hoàn hảo ở vòng 1 được Reviser sửa chữa có trọng tâm dựa trên phản hồi của Gate 2.",
             "3. **Tính minh bạch**: Mọi khẳng định đều được gắn mã trích dẫn tương ứng `[C1]`, `[C2]` đối chiếu trực tiếp với đoạn văn bản gốc.",
